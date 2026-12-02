@@ -30,7 +30,7 @@ static BOOL KCBool(NSString *key, BOOL dflt) {
     if ([v isKindOfClass:[NSString class]]) return [(NSString *)v boolValue];
     return dflt;
 }
-static double KCNum(NSString *key, double dflt) {
+static double __attribute__((unused)) KCNum(NSString *key, double dflt) {
     id v = KCPref(key);
     if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
     if ([v isKindOfClass:[NSString class]]) return [(NSString *)v doubleValue];
