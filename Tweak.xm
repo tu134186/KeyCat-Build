@@ -1,0 +1,466 @@
+// KeyCat 键盘猫 v0.1
+// 在键盘上方叠一只会自动敲键、溅黄色墨点的小黑猫。
+// 只做画面效果：不拦截触摸、不读取输入内容。
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <math.h>
+
+#define KC_VER "0.1"
+#define KC_PREF "com.minis.keycat"
+
+#pragma mark - 偏好
+
+static id KCPref(NSString *key) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR(KC_PREF));
+    return v ? (__bridge_transfer id)v : nil;
+}
+static BOOL KCBool(NSString *key, BOOL dflt) {
+    id v = KCPref(key);
+    if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
+    if ([v isKindOfClass:[NSString class]]) return [(NSString *)v boolValue];
+    return dflt;
+}
+static double KCNum(NSString *key, double dflt) {
+    id v = KCPref(key);
+    if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+    if ([v isKindOfClass:[NSString class]]) return [(NSString *)v doubleValue];
+    return dflt;
+}
+
+static BOOL KCEnabled(void) {
+    static BOOL cached = YES;
+    static BOOL loaded = NO;
+    if (!loaded) { loaded = YES; cached = KCBool(@"enabled", YES); }
+    return cached;
+}
+
+#pragma mark - 墨点
+
+@interface KCInk : NSObject
+@property (nonatomic) CGPoint p;
+@property (nonatomic) CFTimeInterval born;
+@property (nonatomic) CGFloat r;
+@end
+
+@implementation KCInk
+@end
+
+#pragma mark - 猫视图
+
+@interface KeyCatView : UIView
+@property (nonatomic) CGRect kbRect;
+- (void)startAnim;
+- (void)stopAnim;
+@end
+
+@implementation KeyCatView {
+    CFTimeInterval _now;
+    CFTimeInterval _nextHit;
+    CFTimeInterval _swingStart;
+    CFTimeInterval _exprUntil;
+    CFTimeInterval _nextBlink;
+    CGPoint _tip;
+    CGPoint _tipFrom;
+    CGPoint _tipTo;
+    NSMutableArray<KCInk *> *_inks;
+    NSInteger _expr;          // 0 正常 1 开心 2 用力 3 眨眼
+    CGFloat _bounce;          // 敲击时轻微弹一下
+    CGFloat _sc;              // 整只猫的缩放
+    CADisplayLink *_link;
+    BOOL _running;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
+        self.userInteractionEnabled = NO;
+        _inks = [NSMutableArray array];
+        _expr = 0;
+        _sc = 1.0;
+        _now = CACurrentMediaTime();
+        _nextHit = _now + 0.4;
+        _tip = CGPointMake(-1, -1);
+        _nextBlink = _now + 2.0;
+    }
+    return self;
+}
+
+#pragma mark 生命周期
+
+- (void)startAnim {
+    if (_running) return;
+    _running = YES;
+    _sc = MAX(0.75, MIN(1.45, KCNum(@"size", 1.0)));
+    _bounce = 1.0;
+    _nextHit = CACurrentMediaTime() + 0.25;
+    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    if (@available(iOS 15.0, *)) { _link.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30); }
+    else { _link.preferredFramesPerSecond = 30; }
+    [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopAnim {
+    _running = NO;
+    [_link invalidate];
+    _link = nil;
+    [_inks removeAllObjects];
+}
+
+#pragma mark 动画
+
+- (void)pickTarget {
+    CGFloat top = _kbRect.origin.y + _kbRect.size.height * 0.16;
+    CGFloat bottom = _kbRect.origin.y + _kbRect.size.height * 0.80;
+    CGFloat left = _kbRect.origin.x + 26;
+    CGFloat right = _kbRect.origin.x + _kbRect.size.width - 130;
+    if (right <= left) right = left + 1;
+    if (bottom <= top) bottom = top + 1;
+    CGFloat x = left + (CGFloat)(arc4random_uniform(1000)) / 1000.0 * (right - left);
+    CGFloat y = top + (CGFloat)(arc4random_uniform(1000)) / 1000.0 * (bottom - top);
+    _tipFrom = _tip;
+    if (_tipFrom.x < 0) _tipFrom = CGPointMake(_kbRect.origin.x + _kbRect.size.width * 0.62, _kbRect.origin.y - 6);
+    _tipTo = CGPointMake(x, y);
+    _swingStart = _now;
+}
+
+- (void)splashAt:(CGPoint)p {
+    NSInteger n = 3 + arc4random_uniform(3);
+    for (NSInteger i = 0; i < n; i++) {
+        KCInk *k = [KCInk new];
+        CGFloat ang = (CGFloat)(arc4random_uniform(628)) / 100.0;
+        CGFloat dist = 2 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 13.0;
+        k.p = CGPointMake(p.x + cosf(ang) * dist, p.y + sinf(ang) * dist * 0.8);
+        k.r = 3.0 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 5.0;
+        k.born = _now;
+        [_inks addObject:k];
+    }
+    if (_inks.count > 26) [_inks removeObjectsInRange:NSMakeRange(0, _inks.count - 26)];
+}
+
+- (void)tick:(CADisplayLink *)link {
+    if (!_running) return;
+    _now = link.timestamp > 0 ? link.timestamp : CACurrentMediaTime();
+
+    // 收掉过期墨点
+    NSMutableIndexSet *dead = nil;
+    for (NSUInteger i = 0; i < _inks.count; i++) {
+        if (_now - _inks[i].born > 1.15) {
+            if (!dead) dead = [NSMutableIndexSet indexSet];
+            [dead addIndex:i];
+        }
+    }
+    if (dead) [_inks removeObjectsAtIndexes:dead];
+
+    // 敲键节奏
+    if (_swingStart <= 0 && _now >= _nextHit) {
+        [self pickTarget];
+        _swingStart = _now;
+    }
+    if (_swingStart > 0) {
+        CGFloat dur = 0.17;
+        CGFloat t = (CGFloat)((_now - _swingStart) / dur);
+        if (t >= 1.0) {
+            t = 1.0;
+        }
+        CGFloat e = 1.0 - powf(1.0 - t, 3.0);       // ease-out
+        _tip = CGPointMake(_tipFrom.x + (_tipTo.x - _tipFrom.x) * e,
+                           _tipFrom.y + (_tipTo.y - _tipFrom.y) * e);
+        if (t >= 1.0) {
+            [self splashAt:_tipTo];
+            _bounce = 1.0;
+            // 表情变化
+            NSInteger r = arc4random_uniform(100);
+            if (r < 26) { _expr = 2; _exprUntil = _now + 0.28; }
+            else if (r < 48) { _expr = 1; _exprUntil = _now + 0.22; }
+            _swingStart = 0;
+            _nextHit = _now + 0.24 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 0.45;
+        }
+    } else {
+        // 休息位置：垂在键盘上沿内侧
+        CGFloat restX = _kbRect.origin.x + _kbRect.size.width - 74 * _sc;
+        CGFloat restY = _kbRect.origin.y + 26 * _sc;
+        if (_tip.x < 0) _tip = CGPointMake(restX, restY);
+        _tip.x += (restX - _tip.x) * 0.25;
+        _tip.y += (restY - _tip.y) * 0.25;
+    }
+
+    if (_exprUntil > 0 && _now > _exprUntil) { _expr = 0; _exprUntil = 0; }
+    // 眨眼（每 2.4~4.6 秒一次）
+    if (_expr == 0 && _now >= _nextBlink) { _expr = 3; _exprUntil = _now + 0.12; _nextBlink = _now + 2.4 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 2.2; }
+    if (_bounce > 0) _bounce = MAX(0, _bounce - 0.12);
+
+    [self setNeedsDisplay];
+}
+
+#pragma mark 绘制
+
+- (void)drawInk:(CGContextRef)c {
+    CGContextSetRGBFillColor(c, 0.95, 0.83, 0.16, 1.0);
+    for (KCInk *k in _inks) {
+        CGFloat age = (CGFloat)(_now - k.born) / 1.15;
+        if (age >= 1.0) continue;
+        CGFloat a = powf(1.0 - age, 0.75) * 0.92;
+        CGFloat r = k.r * (0.86 + 0.22 * age);
+        CGContextSetAlpha(c, a);
+        CGContextFillEllipseInRect(c, CGRectMake(k.p.x - r, k.p.y - r * 0.86, r * 2, r * 1.72));
+    }
+    CGContextSetAlpha(c, 1.0);
+}
+
+- (UIBezierPath *)earLeft {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(16, 30)];
+    [p addQuadCurveToPoint:CGPointMake(20, 5) controlPoint:CGPointMake(13, 12)];
+    [p addQuadCurveToPoint:CGPointMake(40, 22) controlPoint:CGPointMake(34, 8)];
+    [p closePath];
+    return p;
+}
+- (UIBezierPath *)earRight {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(84, 30)];
+    [p addQuadCurveToPoint:CGPointMake(80, 5) controlPoint:CGPointMake(87, 12)];
+    [p addQuadCurveToPoint:CGPointMake(60, 22) controlPoint:CGPointMake(66, 8)];
+    [p closePath];
+    return p;
+}
+
+- (void)drawCat:(CGContextRef)c rect:(CGRect)r {
+    CGFloat bounce = 1.0 + _bounce * 0.05;
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, CGRectGetMidX(r), CGRectGetMaxY(r));
+    CGContextScaleCTM(c, bounce, bounce);
+    CGContextTranslateCTM(c, -CGRectGetMidX(r), -CGRectGetMaxY(r));
+
+    CGFloat u = r.size.width / 100.0;      // 设计稿 100 x 128
+    CGContextTranslateCTM(c, r.origin.x, r.origin.y);
+    CGContextScaleCTM(c, u, u);
+
+    // 手里的棍子（先画，压在身体下面）
+    CGPoint hand = CGPointMake(72, 74);
+    CGPoint tip;
+    if (_tip.x < 0) tip = CGPointMake(40, 118);
+    else {
+        tip = CGPointMake((_tip.x - r.origin.x) / u, (_tip.y - r.origin.y) / u);
+    }
+    UIBezierPath *stick = [UIBezierPath bezierPath];
+    [stick moveToPoint:hand];
+    [stick addLineToPoint:tip];
+    stick.lineWidth = 6.0;
+    stick.lineCapStyle = kCGLineCapRound;
+    [[UIColor colorWithWhite:0.09 alpha:1.0] setStroke];
+    [stick stroke];
+
+    // 身体 + 耳朵
+    [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
+    UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(6, 16, 88, 84) cornerRadius:33];
+    [body fill];
+    [[self earLeft] fill];
+    [[self earRight] fill];
+
+    // 垂下来的两条小腿
+    UIBezierPath *leg1 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(24, 88, 16, 38) cornerRadius:8];
+    UIBezierPath *leg2 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(58, 88, 16, 38) cornerRadius:8];
+    [leg1 fill];
+    [leg2 fill];
+
+    // 腮红
+    CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.55);
+    CGContextFillEllipseInRect(c, CGRectMake(14, 66, 20, 11));
+    CGContextFillEllipseInRect(c, CGRectMake(66, 66, 20, 11));
+
+    // 眼睛
+    CGContextSetRGBFillColor(c, 1.0, 1.0, 1.0, 1.0);
+    UIBezierPath *eye = [UIBezierPath bezierPath];
+    eye.lineWidth = 5.0;
+    eye.lineCapStyle = kCGLineCapRound;
+    [[UIColor whiteColor] setStroke];
+
+    if (_expr == 1) {
+        // 开心 ^ ^
+        [eye moveToPoint:CGPointMake(28, 58)];
+        [eye addQuadCurveToPoint:CGPointMake(44, 58) controlPoint:CGPointMake(36, 44)];
+        [eye moveToPoint:CGPointMake(56, 58)];
+        [eye addQuadCurveToPoint:CGPointMake(72, 58) controlPoint:CGPointMake(64, 44)];
+        [eye stroke];
+    } else if (_expr == 2) {
+        // 用力 > <
+        [eye moveToPoint:CGPointMake(28, 46)];
+        [eye addLineToPoint:CGPointMake(42, 54)];
+        [eye addLineToPoint:CGPointMake(28, 62)];
+        [eye moveToPoint:CGPointMake(72, 46)];
+        [eye addLineToPoint:CGPointMake(58, 54)];
+        [eye addLineToPoint:CGPointMake(72, 62)];
+        [eye stroke];
+    } else if (_expr == 3) {
+        // 眨眼 － －
+        [eye moveToPoint:CGPointMake(27, 54)];
+        [eye addLineToPoint:CGPointMake(43, 54)];
+        [eye moveToPoint:CGPointMake(57, 54)];
+        [eye addLineToPoint:CGPointMake(73, 54)];
+        [eye stroke];
+    } else {
+        CGContextFillEllipseInRect(c, CGRectMake(27, 43, 17, 21));
+        CGContextFillEllipseInRect(c, CGRectMake(56, 43, 17, 21));
+        // 眼睛里的小反光（黑点）
+        CGContextSetRGBFillColor(c, 0.10, 0.10, 0.10, 1.0);
+        CGContextFillEllipseInRect(c, CGRectMake(32, 49, 7, 8));
+        CGContextFillEllipseInRect(c, CGRectMake(61, 49, 7, 8));
+    }
+
+    // 小嘴 / 胡须点
+    CGContextSetRGBFillColor(c, 1.0, 1.0, 1.0, 0.9);
+    CGContextFillEllipseInRect(c, CGRectMake(47, 70, 6, 5));
+
+    CGContextRestoreGState(c);
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    if (!c) return;
+    CGContextSetShouldAntialias(c, true);
+    CGContextClearRect(c, rect);
+
+    if (_kbRect.size.height < 60) return;
+
+    // 键盘区域里先洒墨点
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, CGRectInset(_kbRect, -2, -2));
+    [self drawInk:c];
+    CGContextRestoreGState(c);
+
+    // 猫
+    CGFloat w = 104.0 * _sc;
+    CGFloat h = 133.0 * _sc;
+    CGRect cat = CGRectMake(_kbRect.origin.x + _kbRect.size.width - w - 18 * _sc,
+                            _kbRect.origin.y - h + 30 * _sc,
+                            w, h);
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height));
+    [self drawCat:c rect:cat];
+    CGContextRestoreGState(c);
+}
+
+#pragma mark - 悬浮窗
+
+static UIWindow *gWin = nil;
+static KeyCatView *gView = nil;
+
+static UIWindowScene *KCBestScene(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (!app) return nil;
+    UIWindowScene *fallback = nil;
+    for (UIScene *s in app.connectedScenes) {
+        if (![s isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *ws = (UIWindowScene *)s;
+        if (ws.activationState == UISceneActivationStateForegroundActive) return ws;
+        if (!fallback) fallback = ws;
+    }
+    return fallback;
+}
+
+static void KCEnsureWindow(void) {
+    if (!KCEnabled()) return;
+    UIWindowScene *sc = KCBestScene();
+    if (!sc) return;
+    if (gWin && gWin.windowScene == sc && gView) return;
+
+    gWin = nil;
+    gView = nil;
+
+    UIWindow *w = [[UIWindow alloc] initWithWindowScene:sc];
+    w.backgroundColor = [UIColor clearColor];
+    w.opaque = NO;
+    w.userInteractionEnabled = NO;          // 不抢触摸
+    w.windowLevel = 10000010.0;             // 高于键盘窗口
+    w.hidden = YES;
+
+    UIViewController *vc = [[UIViewController alloc] init];
+    vc.view.backgroundColor = [UIColor clearColor];
+    vc.view.userInteractionEnabled = NO;
+
+    KeyCatView *v = [[KeyCatView alloc] initWithFrame:vc.view.bounds];
+    v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [vc.view addSubview:v];
+
+    w.rootViewController = vc;
+    gWin = w;
+    gView = v;
+}
+
+static void KCHide(void) {
+    if (gView) [gView stopAnim];
+    if (gWin) gWin.hidden = YES;
+}
+
+static void KCApplyKeyboardFrame(CGRect kbScreen) {
+    if (!gWin || !gView) return;
+    if (!KCEnabled()) { KCHide(); return; }
+    if (kbScreen.size.height < 40 || kbScreen.origin.y > UIScreen.mainScreen.bounds.size.height - 30) {
+        KCHide();
+        return;
+    }
+    CGFloat margin = MIN(162.0, MAX(0.0, kbScreen.origin.y));
+    CGRect wf = CGRectMake(0, kbScreen.origin.y - margin, kbScreen.size.width, kbScreen.size.height + margin);
+    gWin.frame = wf;
+    gView.frame = gWin.bounds;
+    gView.kbRect = CGRectMake(0, margin, kbScreen.size.width, kbScreen.size.height);
+    [gView setNeedsDisplay];
+    [gView startAnim];
+    gWin.hidden = NO;
+}
+
+#pragma mark - 注入
+
+static BOOL KCSkipProcess(void) {
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
+    if (bid.length == 0) return YES;
+    if ([bid isEqualToString:@"com.apple.springboard"]) return YES;
+    if ([bid containsString:@"keyboard"]) return YES;       // 键盘扩展进程不需要
+    if ([bid containsString:@".Keyboard"]) return YES;
+    if ([bid hasPrefix:@"com.apple.WebKit"]) return YES;
+    return NO;
+}
+
+__attribute__((constructor)) static void KeyCatInit(void) {
+    @autoreleasepool {
+        if (KCSkipProcess()) return;
+        if (!KCEnabled()) return;
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @try {
+                NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+
+                [nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue]
+                            usingBlock:^(NSNotification *note) {
+                    @try {
+                        CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+                        KCEnsureWindow();
+                        KCApplyKeyboardFrame(end);
+                    } @catch (NSException *e) { }
+                }];
+
+                [nc addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:[NSOperationQueue mainQueue]
+                            usingBlock:^(NSNotification *note) {
+                    @try {
+                        CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+                        if (!gWin || gWin.hidden) return;
+                        KCApplyKeyboardFrame(end);
+                    } @catch (NSException *e) { }
+                }];
+
+                [nc addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue]
+                            usingBlock:^(NSNotification *note) {
+                    @try { KCHide(); } @catch (NSException *e) { }
+                }];
+
+                [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:[NSOperationQueue mainQueue]
+                            usingBlock:^(NSNotification *note) {
+                    @try { KCHide(); } @catch (NSException *e) { }
+                }];
+            } @catch (NSException *e) { }
+        });
+    }
+}
