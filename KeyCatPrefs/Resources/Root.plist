@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>title</key><string>键盘猫</string>
+	<key>defaults</key><string>com.minis.keycat</string>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>基本</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>key</key><string>enabled</string>
+			<key>label</key><string>启用键盘猫</string>
+			<key>default</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>key</key><string>debug</string>
+			<key>label</key><string>显示调试框（红/绿框 + 数值）</string>
+			<key>default</key><false/>
+		</dict>
+
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>位置</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>key</key><string>posXFrac</string>
+			<key>label</key><string>左右位置</string>
+			<key>default</key><real>0.185</real>
+			<key>min</key><real>0.02</real>
+			<key>max</key><real>0.98</real>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>key</key><string>posY</string>
+			<key>label</key><string>上下位置</string>
+			<key>default</key><real>128</real>
+			<key>min</key><real>0</real>
+			<key>max</key><real>320</real>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>key</key><string>size</string>
+			<key>label</key><string>大小</string>
+			<key>default</key><real>0.85</real>
+			<key>min</key><real>0.4</real>
+			<key>max</key><real>1.5</real>
+		</dict>
+
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>动作</string>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSwitchCell</string>
+			<key>key</key><string>followTyping</string>
+			<key>label</key><string>跟着我打字的键走</string>
+			<key>default</key><true/>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSSliderCell</string>
+			<key>key</key><string>speed</string>
+			<key>label</key><string>自动敲击频率</string>
+			<key>default</key><real>1.0</real>
+			<key>min</key><real>0.3</real>
+			<key>max</key><real>2.0</real>
+		</dict>
+		<dict>
+			<key>cell</key><string>PSGroupCell</string>
+			<key>label</key><string>改完回键盘收起再弹出就生效</string>
+		</dict>
+	</array>
+</dict>
+</plist>
