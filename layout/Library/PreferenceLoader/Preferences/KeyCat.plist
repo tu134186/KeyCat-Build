@@ -1,0 +1,7 @@
+{
+	entry = {
+		bundle = KeyCatPrefs;
+		cell = PSLinkCell;
+	};
+	title = "键盘猫";
+}
