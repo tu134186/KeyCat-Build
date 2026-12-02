@@ -343,6 +343,8 @@ static BOOL KCEnabled(void) {
     CGContextRestoreGState(c);
 }
 
+@end
+
 #pragma mark - 悬浮窗
 
 static UIWindow *gWin = nil;
