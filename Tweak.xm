@@ -238,21 +238,6 @@ static BOOL KCEnabled(void) {
     CGContextTranslateCTM(c, r.origin.x, r.origin.y);
     CGContextScaleCTM(c, u, u);
 
-    // 手里的棍子（先画，压在身体下面）
-    CGPoint hand = CGPointMake(72, 74);
-    CGPoint tip;
-    if (_tip.x < 0) tip = CGPointMake(40, 118);
-    else {
-        tip = CGPointMake((_tip.x - r.origin.x) / u, (_tip.y - r.origin.y) / u);
-    }
-    UIBezierPath *stick = [UIBezierPath bezierPath];
-    [stick moveToPoint:hand];
-    [stick addLineToPoint:tip];
-    stick.lineWidth = 6.0;
-    stick.lineCapStyle = kCGLineCapRound;
-    [[UIColor colorWithWhite:0.09 alpha:1.0] setStroke];
-    [stick stroke];
-
     // 身体 + 耳朵
     [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
     UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(6, 16, 88, 84) cornerRadius:33];
@@ -265,6 +250,21 @@ static BOOL KCEnabled(void) {
     UIBezierPath *leg2 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(58, 88, 16, 38) cornerRadius:8];
     [leg1 fill];
     [leg2 fill];
+
+    // 手里的棍子（画在最前面，从肚子底下伸出去）
+    CGPoint hand = CGPointMake(66, 92);
+    CGPoint tip;
+    if (_tip.x < 0) tip = CGPointMake(40, 118);
+    else {
+        tip = CGPointMake((_tip.x - r.origin.x) / u, (_tip.y - r.origin.y) / u);
+    }
+    UIBezierPath *stick = [UIBezierPath bezierPath];
+    [stick moveToPoint:hand];
+    [stick addLineToPoint:tip];
+    stick.lineWidth = 6.0;
+    stick.lineCapStyle = kCGLineCapRound;
+    [[UIColor colorWithWhite:0.09 alpha:1.0] setStroke];
+    [stick stroke];
 
     // 腮红
     CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.55);
