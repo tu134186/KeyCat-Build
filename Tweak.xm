@@ -179,9 +179,12 @@ static BOOL KCEnabled(void) {
             _nextHit = _now + 0.24 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 0.45;
         }
     } else {
-        // 休息位置：垂在键盘上沿内侧
-        CGFloat restX = _kbRect.origin.x + _kbRect.size.width - 74 * _sc;
-        CGFloat restY = _kbRect.origin.y + 26 * _sc;
+        // 休息位置：棍子斜着搭在键盘上（设计稿坐标 10,150）
+        CGFloat uu = 1.04 * _sc;
+        CGFloat ox = _kbRect.origin.x + _kbRect.size.width - 104 * _sc - 18 * _sc;
+        CGFloat oy = _kbRect.origin.y - 133 * _sc + 30 * _sc;
+        CGFloat restX = ox + 10 * uu;
+        CGFloat restY = oy + 150 * uu;
         if (_tip.x < 0) _tip = CGPointMake(restX, restY);
         _tip.x += (restX - _tip.x) * 0.25;
         _tip.y += (restY - _tip.y) * 0.25;
