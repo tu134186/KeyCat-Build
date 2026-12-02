@@ -68,6 +68,8 @@ static BOOL KCEnabled(void) {
     NSInteger _expr;          // 0 正常 1 开心 2 用力 3 眨眼
     CGFloat _bounce;          // 敲击时轻微弹一下
     CGFloat _sc;              // 整只猫的缩放
+    CGFloat _posXFrac;        // 猫中心在键盘宽度的哪一段
+    CGFloat _posY;            // 猫身体中线距键盘顶多少 pt
     CADisplayLink *_link;
     BOOL _running;
 }
@@ -79,7 +81,9 @@ static BOOL KCEnabled(void) {
         self.userInteractionEnabled = NO;
         _inks = [NSMutableArray array];
         _expr = 0;
-        _sc = 1.0;
+        _sc = 0.85;
+        _posXFrac = 0.185;
+        _posY = 128.0;
         _now = CACurrentMediaTime();
         _nextHit = _now + 0.4;
         _tip = CGPointMake(-1, -1);
@@ -93,7 +97,9 @@ static BOOL KCEnabled(void) {
 - (void)startAnim {
     if (_running) return;
     _running = YES;
-    _sc = MAX(0.75, MIN(1.45, KCNum(@"size", 1.0)));
+    _sc = MAX(0.55, MIN(1.45, KCNum(@"size", 0.85)));
+    _posXFrac = KCNum(@"posXFrac", 0.185);
+    _posY = KCNum(@"posY", 128.0);
     _bounce = 1.0;
     _nextHit = CACurrentMediaTime() + 0.25;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
@@ -109,13 +115,25 @@ static BOOL KCEnabled(void) {
     [_inks removeAllObjects];
 }
 
+// 猫的位置：默认坐在工具栏那一行，x 在键盘宽度 18.5% 处，身体中线在键盘顶下方 128pt
+- (CGRect)catRect {
+    CGFloat w = 104.0 * _sc;
+    CGFloat h = 133.0 * _sc;
+    CGFloat u = w / 100.0;
+    CGFloat cxf = _posXFrac;
+    CGFloat by = _posY;
+    CGFloat cx = _kbRect.origin.x + _kbRect.size.width * cxf;
+    return CGRectMake(cx - w * 0.5, _kbRect.origin.y + by - 58.0 * u, w, h);
+}
+
 #pragma mark 动画
 
 - (void)pickTarget {
-    CGFloat top = _kbRect.origin.y + _kbRect.size.height * 0.16;
-    CGFloat bottom = _kbRect.origin.y + _kbRect.size.height * 0.80;
-    CGFloat left = _kbRect.origin.x + 26;
-    CGFloat right = _kbRect.origin.x + _kbRect.size.width - 130;
+    CGRect cr = [self catRect];
+    CGFloat top = _kbRect.origin.y + _kbRect.size.height * 0.45;
+    CGFloat bottom = _kbRect.origin.y + _kbRect.size.height * 0.84;
+    CGFloat left = MAX(_kbRect.origin.x + 22, cr.origin.x - 30);
+    CGFloat right = MIN(_kbRect.origin.x + _kbRect.size.width - 22, cr.origin.x + cr.size.width + 150);
     if (right <= left) right = left + 1;
     if (bottom <= top) bottom = top + 1;
     CGFloat x = left + (CGFloat)(arc4random_uniform(1000)) / 1000.0 * (right - left);
@@ -180,11 +198,10 @@ static BOOL KCEnabled(void) {
         }
     } else {
         // 休息位置：棍子斜着搭在键盘上（设计稿坐标 10,150）
-        CGFloat uu = 1.04 * _sc;
-        CGFloat ox = _kbRect.origin.x + _kbRect.size.width - 104 * _sc - 18 * _sc;
-        CGFloat oy = _kbRect.origin.y - 133 * _sc + 30 * _sc;
-        CGFloat restX = ox + 10 * uu;
-        CGFloat restY = oy + 150 * uu;
+        CGRect cr = [self catRect];
+        CGFloat uu = cr.size.width / 100.0;
+        CGFloat restX = cr.origin.x + 10 * uu;
+        CGFloat restY = cr.origin.y + 150 * uu;
         if (_tip.x < 0) _tip = CGPointMake(restX, restY);
         _tip.x += (restX - _tip.x) * 0.25;
         _tip.y += (restY - _tip.y) * 0.25;
@@ -335,11 +352,7 @@ static BOOL KCEnabled(void) {
     CGContextRestoreGState(c);
 
     // 猫
-    CGFloat w = 104.0 * _sc;
-    CGFloat h = 133.0 * _sc;
-    CGRect cat = CGRectMake(_kbRect.origin.x + _kbRect.size.width - w - 18 * _sc,
-                            _kbRect.origin.y - h + 30 * _sc,
-                            w, h);
+    CGRect cat = [self catRect];
     CGContextSaveGState(c);
     CGContextClipToRect(c, CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height));
     [self drawCat:c rect:cat];
