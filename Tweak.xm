@@ -7,7 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 
-#define KC_VER "0.1"
+#define KC_VER "0.2"
 #define KC_PREF "com.minis.keycat"
 
 #pragma mark - 偏好
@@ -36,6 +36,18 @@ static BOOL KCEnabled(void) {
     return cached;
 }
 
+static NSArray *KCWindows(void) {
+    NSMutableArray *arr = [NSMutableArray array];
+    UIApplication *app = [UIApplication sharedApplication];
+    if (!app) return arr;
+    for (UIScene *sc in app.connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) if (![arr containsObject:w]) [arr addObject:w];
+    }
+    for (UIWindow *w in app.windows) if (![arr containsObject:w]) [arr addObject:w];
+    return arr;
+}
+
 #pragma mark - 墨点
 
 @interface KCInk : NSObject
@@ -47,12 +59,19 @@ static BOOL KCEnabled(void) {
 @implementation KCInk
 @end
 
+static NSArray *KCWindows(void);
+
 #pragma mark - 猫视图
 
 @interface KeyCatView : UIView
 @property (nonatomic) CGRect kbRect;
+@property (nonatomic, weak) UIView *handle;
 - (void)startAnim;
 - (void)stopAnim;
+- (CGRect)catRect;
+- (void)moveBy:(CGPoint)d;
+- (void)toggleSize;
+- (void)syncHandle;
 @end
 
 @implementation KeyCatView {
@@ -337,6 +356,64 @@ static BOOL KCEnabled(void) {
     CGContextRestoreGState(c);
 }
 
+- (void)moveBy:(CGPoint)d {
+    if (_kbRect.size.width < 10 || _kbRect.size.height < 10) return;
+    _posXFrac = MAX(0.02, MIN(0.98, _posXFrac + d.x / _kbRect.size.width));
+    _posY = MAX(-160.0, MIN(_kbRect.size.height * 0.95, _posY + d.y));
+    CFPreferencesSetAppValue(CFSTR("posXFrac"), (__bridge CFPropertyListRef)@(_posXFrac), CFSTR(KC_PREF));
+    CFPreferencesSetAppValue(CFSTR("posY"), (__bridge CFPropertyListRef)@(_posY), CFSTR(KC_PREF));
+    CFPreferencesAppSynchronize(CFSTR(KC_PREF));
+    [self syncHandle];
+    [self setNeedsDisplay];
+}
+
+- (void)toggleSize {
+    _sc = (_sc > 0.92) ? 0.85 : 1.0;
+    CFPreferencesSetAppValue(CFSTR("size"), (__bridge CFPropertyListRef)@(_sc), CFSTR(KC_PREF));
+    CFPreferencesAppSynchronize(CFSTR(KC_PREF));
+    [self syncHandle];
+    [self setNeedsDisplay];
+}
+
+- (void)syncHandle {
+    if (!self.handle) return;
+    CGRect r = CGRectInset([self catRect], -14, -14);
+    r.origin.x = MAX(0, r.origin.x);
+    r.origin.y = MAX(0, MIN(r.origin.y, self.bounds.size.height - 10));
+    self.handle.frame = r;
+}
+
+- (void)drawDiag:(CGContextRef)c {
+    // 键盘范围 红框 / 猫范围 绿框
+    CGContextSetRGBStrokeColor(c, 1, 0.15, 0.15, 0.95);
+    CGContextSetLineWidth(c, 2.0);
+    CGContextStrokeRect(c, _kbRect);
+    CGContextSetRGBStrokeColor(c, 0.1, 0.95, 0.35, 0.95);
+    CGContextStrokeRect(c, [self catRect]);
+
+    NSMutableString *t = [NSMutableString string];
+    [t appendFormat:@"KeyCat v%s  %dx%d  kb=(%.0f,%.0f,%.0f,%.0f)\n",
+        KC_VER, (int)UIScreen.mainScreen.bounds.size.width, (int)UIScreen.mainScreen.bounds.size.height,
+        _kbRect.origin.x, _kbRect.origin.y, _kbRect.size.width, _kbRect.size.height];
+    CGRect cr = [self catRect];
+    [t appendFormat:@"cat=(%.0f,%.0f,%.0f,%.0f)  x=%.3f y=%.0f sc=%.2f\n",
+        cr.origin.x, cr.origin.y, cr.size.width, cr.size.height, _posXFrac, _posY, _sc];
+    NSArray *ws = KCWindows();
+    for (UIWindow *w in ws) {
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls length] > 26) cls = [cls substringToIndex:26];
+        [t appendFormat:@"%.0f %@ %@\n", w.windowLevel, w.isHidden ? @"H" : @"-", cls];
+    }
+
+    NSDictionary *attr = @{ NSFontAttributeName: [UIFont fontWithName:@"Menlo" size:9.0] ?: [UIFont systemFontOfSize:9],
+                            NSForegroundColorAttributeName: [UIColor whiteColor] };
+    CGSize sz = [t sizeWithAttributes:attr];
+    CGRect bg = CGRectMake(4, 44, sz.width + 10, sz.height + 8);
+    CGContextSetRGBFillColor(c, 0, 0, 0, 0.62);
+    CGContextFillRect(c, bg);
+    [t drawInRect:CGRectMake(9, 48, sz.width, sz.height) withAttributes:attr];
+}
+
 - (void)drawRect:(CGRect)rect {
     CGContextRef c = UIGraphicsGetCurrentContext();
     if (!c) return;
@@ -357,14 +434,17 @@ static BOOL KCEnabled(void) {
     CGContextClipToRect(c, CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height));
     [self drawCat:c rect:cat];
     CGContextRestoreGState(c);
+    [self drawDiag:c];
+    [self syncHandle];
 }
 
 @end
 
-#pragma mark - 悬浮窗
+#pragma mark - 浮层（诊断版：全屏 + 自动压到键盘之上 + 可拖动）
 
 static UIWindow *gWin = nil;
 static KeyCatView *gView = nil;
+static UIView *gHandle = nil;
 
 static UIWindowScene *KCBestScene(void) {
     UIApplication *app = [UIApplication sharedApplication];
@@ -379,33 +459,85 @@ static UIWindowScene *KCBestScene(void) {
     return fallback;
 }
 
+// 把自己提到所有可见窗口之上（包括键盘窗口）
+static void KCBumpLevel(void) {
+    if (!gWin) return;
+    CGFloat maxLv = 0;
+    for (UIWindow *w in KCWindows()) {
+        if (w == gWin || w.isHidden) continue;
+        if (w.windowLevel > maxLv && w.windowLevel < 1.0e9) maxLv = w.windowLevel;
+    }
+    CGFloat want = maxLv + 100.0;
+    if (gWin.windowLevel < want) gWin.windowLevel = want;
+}
+
+@interface KCRootView : UIView
+@end
+@implementation KCRootView
+// 只有“猫”那一小块接收触摸，其它地方全部穿透（不影响打字）
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    return (v == self) ? nil : v;
+}
+@end
+
+@interface KCHandleView : UIView
+@property (nonatomic, weak) KeyCatView *cat;
+@end
+@implementation KCHandleView
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
+        [self addGestureRecognizer:pan];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
+        tap.numberOfTapsRequired = 2;
+        [self addGestureRecognizer:tap];
+    }
+    return self;
+}
+- (void)onPan:(UIPanGestureRecognizer *)g {
+    CGPoint t = [g translationInView:self.superview];
+    [g setTranslation:CGPointZero inView:self.superview];
+    [self.cat moveBy:t];
+}
+- (void)onTap:(UITapGestureRecognizer *)g {
+    [self.cat toggleSize];
+}
+@end
+
 static void KCEnsureWindow(void) {
     if (!KCEnabled()) return;
     UIWindowScene *sc = KCBestScene();
     if (!sc) return;
     if (gWin && gWin.windowScene == sc && gView) return;
 
-    gWin = nil;
-    gView = nil;
+    gWin = nil; gView = nil; gHandle = nil;
 
     UIWindow *w = [[UIWindow alloc] initWithWindowScene:sc];
     w.backgroundColor = [UIColor clearColor];
     w.opaque = NO;
-    w.userInteractionEnabled = NO;          // 不抢触摸
-    w.windowLevel = 10000010.0;             // 高于键盘窗口
+    w.windowLevel = 2200.0;
     w.hidden = YES;
 
     UIViewController *vc = [[UIViewController alloc] init];
-    vc.view.backgroundColor = [UIColor clearColor];
-    vc.view.userInteractionEnabled = NO;
+    KCRootView *root = [[KCRootView alloc] initWithFrame:sc.coordinateSpace.bounds];
+    root.backgroundColor = [UIColor clearColor];
+    vc.view = root;
 
-    KeyCatView *v = [[KeyCatView alloc] initWithFrame:vc.view.bounds];
+    KeyCatView *v = [[KeyCatView alloc] initWithFrame:root.bounds];
     v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [vc.view addSubview:v];
+    [root addSubview:v];
+
+    KCHandleView *h = [[KCHandleView alloc] initWithFrame:CGRectMake(0, 0, 60, 60)];
+    h.cat = v;
+    v.handle = h;
+    [root addSubview:h];
 
     w.rootViewController = vc;
     gWin = w;
     gView = v;
+    gHandle = h;
 }
 
 static void KCHide(void) {
@@ -420,14 +552,15 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
         KCHide();
         return;
     }
-    CGFloat margin = MIN(162.0, MAX(0.0, kbScreen.origin.y));
-    CGRect wf = CGRectMake(0, kbScreen.origin.y - margin, kbScreen.size.width, kbScreen.size.height + margin);
-    gWin.frame = wf;
+    CGRect sb = UIScreen.mainScreen.bounds;
+    gWin.frame = sb;
     gView.frame = gWin.bounds;
-    gView.kbRect = CGRectMake(0, margin, kbScreen.size.width, kbScreen.size.height);
+    gView.kbRect = kbScreen;
+    KCBumpLevel();
     [gView setNeedsDisplay];
     [gView startAnim];
     gWin.hidden = NO;
+    [gView syncHandle];
 }
 
 #pragma mark - 注入
@@ -436,7 +569,7 @@ static BOOL KCSkipProcess(void) {
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
     if (bid.length == 0) return YES;
     if ([bid isEqualToString:@"com.apple.springboard"]) return YES;
-    if ([bid containsString:@"keyboard"]) return YES;       // 键盘扩展进程不需要
+    if ([bid containsString:@"keyboard"]) return YES;
     if ([bid containsString:@".Keyboard"]) return YES;
     if ([bid hasPrefix:@"com.apple.WebKit"]) return YES;
     return NO;
