@@ -395,6 +395,33 @@ static NSArray *KCWindows(void);
     CGContextRestoreGState(c);
 }
 
+- (void)moveBy:(CGPoint)d {
+    if (_kbRect.size.width < 10 || _kbRect.size.height < 10) return;
+    _posXFrac = MAX(0.02, MIN(0.98, _posXFrac + d.x / _kbRect.size.width));
+    _posY = MAX(-160.0, MIN(_kbRect.size.height * 0.95, _posY + d.y));
+    CFPreferencesSetAppValue(CFSTR("posXFrac"), (__bridge CFPropertyListRef)@(_posXFrac), CFSTR(KC_PREF));
+    CFPreferencesSetAppValue(CFSTR("posY"), (__bridge CFPropertyListRef)@(_posY), CFSTR(KC_PREF));
+    CFPreferencesAppSynchronize(CFSTR(KC_PREF));
+    [self syncHandle];
+    [self setNeedsDisplay];
+}
+
+- (void)toggleSize {
+    _sc = (_sc > 0.92) ? 0.85 : 1.0;
+    CFPreferencesSetAppValue(CFSTR("size"), (__bridge CFPropertyListRef)@(_sc), CFSTR(KC_PREF));
+    CFPreferencesAppSynchronize(CFSTR(KC_PREF));
+    [self syncHandle];
+    [self setNeedsDisplay];
+}
+
+- (void)syncHandle {
+    if (!self.handle) return;
+    CGRect r = CGRectInset([self catRect], -14, -14);
+    r.origin.x = MAX(0, r.origin.x);
+    r.origin.y = MAX(0, MIN(r.origin.y, self.bounds.size.height - 10));
+    self.handle.frame = r;
+}
+
 - (void)drawDiag:(CGContextRef)c {
     if (!_debug) return;
     // 键盘范围 红框 / 猫范围 绿框 / 顶部品红条
