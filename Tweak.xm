@@ -6,10 +6,11 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <substrate.h>
+#import <notify.h>
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.5"
+#define KC_VER "0.6"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -37,10 +38,7 @@ static double KCNum(NSString *key, double dflt) {
 }
 
 static BOOL KCEnabled(void) {
-    static BOOL cached = YES;
-    static BOOL loaded = NO;
-    if (!loaded) { loaded = YES; cached = KCBool(@"enabled", YES); }
-    return cached;
+    return KCBool(@"enabled", YES);
 }
 
 static NSArray *KCWindows(void) {
@@ -83,6 +81,8 @@ static NSArray *KCWindows(void);
 - (void)moveBy:(CGPoint)d;
 - (void)toggleSize;
 - (void)syncHandle;
+- (void)pokeAt:(CGPoint)p;
+- (void)reloadPrefs;
 @end
 
 @implementation KeyCatView {
@@ -102,6 +102,10 @@ static NSArray *KCWindows(void);
     CGFloat _posY;            // 猫身体中线距键盘顶多少 pt
     CADisplayLink *_link;
     BOOL _running;
+    BOOL _debug;
+    BOOL _follow;
+    BOOL _swingManual;
+    CGFloat _speed;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -127,15 +131,33 @@ static NSArray *KCWindows(void);
 - (void)startAnim {
     if (_running) return;
     _running = YES;
-    _sc = MAX(0.55, MIN(1.45, KCNum(@"size", 0.85)));
-    _posXFrac = KCNum(@"posXFrac", 0.185);
-    _posY = KCNum(@"posY", 128.0);
+    [self reloadPrefs];
     _bounce = 1.0;
     _nextHit = CACurrentMediaTime() + 0.25;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) { _link.preferredFrameRateRange = CAFrameRateRangeMake(24, 30, 30); }
     else { _link.preferredFramesPerSecond = 30; }
     [_link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)reloadPrefs {
+    _sc = MAX(0.4, MIN(1.5, KCNum(@"size", 0.85)));
+    _posXFrac = KCNum(@"posXFrac", 0.185);
+    _posY = KCNum(@"posY", 128.0);
+    _debug = KCBool(@"debug", NO);
+    _follow = KCBool(@"followTyping", YES);
+    _speed = MAX(0.3, MIN(2.0, KCNum(@"speed", 1.0)));
+    [self syncHandle];
+    [self setNeedsDisplay];
+}
+
+- (void)pokeAt:(CGPoint)p {
+    if (!_running || p.y < _kbRect.origin.y) return;
+    _tipFrom = _tip.x < 0 ? CGPointMake(_kbRect.origin.x + _kbRect.size.width * 0.3, _kbRect.origin.y + 20) : _tip;
+    _tipTo = p;
+    _swingStart = _now;
+    _swingManual = YES;
+    _nextHit = _now + 0.5;
 }
 
 - (void)stopAnim {
@@ -203,7 +225,7 @@ static NSArray *KCWindows(void);
     if (dead) [_inks removeObjectsAtIndexes:dead];
 
     // 敲键节奏
-    if (_swingStart <= 0 && _now >= _nextHit) {
+    if (_swingStart <= 0 && _now >= _nextHit && !(_follow && arc4random_uniform(100) < 55)) {
         [self pickTarget];
         _swingStart = _now;
     }
@@ -224,7 +246,8 @@ static NSArray *KCWindows(void);
             if (r < 26) { _expr = 2; _exprUntil = _now + 0.28; }
             else if (r < 48) { _expr = 1; _exprUntil = _now + 0.22; }
             _swingStart = 0;
-            _nextHit = _now + 0.24 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 0.45;
+            if (_swingManual) { _swingManual = NO; _nextHit = _now + 0.55; }
+            else _nextHit = _now + (0.24 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 0.45) / _speed;
         }
     } else {
         // 休息位置：棍子斜着搭在键盘上（设计稿坐标 10,150）
@@ -287,6 +310,43 @@ static NSArray *KCWindows(void);
     CGFloat u = r.size.width / 100.0;      // 设计稿 100 x 128
     CGContextTranslateCTM(c, r.origin.x, r.origin.y);
     CGContextScaleCTM(c, u, u);
+
+    // 身体 + 耳朵
+    [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
+    UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(6, 16, 88, 84) cornerRadius:33];
+    [body fill];
+    [[self earLeft] fill];
+    [[self earRight] fill];
+
+    // 垂下来的两条小腿
+    UIBezierPath *leg1 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(24, 88, 16, 38) cornerRadius:8];
+    UIBezierPath *leg2 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(58, 88, 16, 38) cornerRadius:8];
+    [leg1 fill];
+    [leg2 fill];
+
+    // 会伸长的手（从肚子底下伸出去，末端是一只爪子）
+    CGPoint shoulder = CGPointMake(64, 86);
+    CGPoint tip;
+    if (_tip.x < 0) tip = CGPointMake(30, 150);
+    else tip = CGPointMake((_tip.x - r.origin.x) / u, (_tip.y - r.origin.y) / u);
+
+    UIBezierPath *arm = [UIBezierPath bezierPath];
+    [arm moveToPoint:shoulder];
+    CGPoint ctrl = CGPointMake((shoulder.x + tip.x) * 0.5 + (tip.x > shoulder.x ? 8.0 : -8.0),
+                               (shoulder.y + tip.y) * 0.5 + 4.0);
+    [arm addQuadCurveToPoint:tip controlPoint:ctrl];
+    arm.lineWidth = 13.0;
+    arm.lineCapStyle = kCGLineCapRound;
+    [[UIColor colorWithWhite:0.10 alpha:1.0] setStroke];
+    [arm stroke];
+
+    // 爪子：一个圆 + 三个脚趾
+    [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
+    [[UIBezierPath bezierPathWithArcCenter:tip radius:9.0 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
+    for (NSInteger i = -1; i <= 1; i++) {
+        CGPoint tp = CGPointMake(tip.x + i * 6.5, tip.y + 8.0);
+        [[UIBezierPath bezierPathWithArcCenter:tp radius:3.0 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
+    }
 
     // 身体 + 耳朵
     [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
@@ -404,6 +464,7 @@ static NSArray *KCWindows(void);
 }
 
 - (void)drawDiag:(CGContextRef)c {
+    if (!_debug) return;
     // 键盘范围 红框 / 猫范围 绿框 / 顶部品红条
     CGContextSetRGBFillColor(c, 1, 0, 1, 1);
     CGContextFillRect(c, CGRectMake(0, 0, self.bounds.size.width, 4));
@@ -603,12 +664,14 @@ static void KCBuild(void) {
     vc.view = root;
     gWin.rootViewController = vc;
 
-    KCHudView *hud = [[KCHudView alloc] initWithFrame:root.bounds];
-    hud.backgroundColor = [UIColor clearColor];
-    hud.userInteractionEnabled = NO;
-    hud.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:hud];
-    gHud = hud;
+    if (KCBool(@"debug", NO)) {
+        KCHudView *hud = [[KCHudView alloc] initWithFrame:root.bounds];
+        hud.backgroundColor = [UIColor clearColor];
+        hud.userInteractionEnabled = NO;
+        hud.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [root addSubview:hud];
+        gHud = hud;
+    }
 
     // 2. 猫的容器（先挂在 HUD 窗口里，之后尽量搬进键盘窗口）
     KCRootView *container = [[KCRootView alloc] initWithFrame:root.bounds];
@@ -680,7 +743,42 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     [gHud setNeedsDisplay];
 }
 
+#pragma mark - 跟手（监听键盘上的每一次点击）
+
+@interface KCTapProxy : NSObject
++ (instancetype)shared;
+- (void)onTap:(UITapGestureRecognizer *)g;
+@end
+
+@implementation KCTapProxy
++ (instancetype)shared {
+    static KCTapProxy *obj = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ obj = [[KCTapProxy alloc] init]; });
+    return obj;
+}
+- (void)onTap:(UITapGestureRecognizer *)g {
+    if (!gView) return;
+    if (!KCBool(@"followTyping", YES)) return;
+    CGPoint p = [g locationInView:gView];
+    [gView pokeAt:p];
+}
+@end
+
+static void KCInstallTapWatcher(UIView *host) {
+    for (UIGestureRecognizer *g in host.gestureRecognizers) {
+        if (g.name && [g.name isEqualToString:@"keycat"]) return;
+    }
+    UITapGestureRecognizer *t = [[UITapGestureRecognizer alloc] initWithTarget:[KCTapProxy shared] action:@selector(onTap:)];
+    t.cancelsTouchesInView = NO;
+    t.delaysTouchesBegan = NO;
+    t.delaysTouchesEnded = NO;
+    t.name = @"keycat";
+    [host addGestureRecognizer:t];
+}
+
 #pragma mark - 键盘扩展模式（关键）
+
 
 static BOOL KCIsExtension(void) {
     NSString *p = [[NSBundle mainBundle] bundlePath] ?: @"";
@@ -691,6 +789,8 @@ static void KCSetupInExtension(UIViewController *vc) {
     @try {
         UIView *host = vc.view;
         if (!host) return;
+        if (!KCEnabled()) { if (gContainer) gContainer.hidden = YES; return; }
+        if (gContainer) gContainer.hidden = NO;
         if (!gView) {
             KCRootView *container = [[KCRootView alloc] initWithFrame:host.bounds];
             container.backgroundColor = [UIColor clearColor];
@@ -715,6 +815,7 @@ static void KCSetupInExtension(UIViewController *vc) {
         gView.kbRect = host.bounds;
         gHostName = @"keyboard-extension";
         gAttached = YES;
+        KCInstallTapWatcher(host);
         [gView startAnim];
         [gView syncHandle];
     } @catch (NSException *e) { }
@@ -770,10 +871,24 @@ static void KCSetup(void) {
     } @catch (NSException *e) { }
 }
 
+static void KCWatchPrefs(void) {
+    static int token = 0;
+    notify_register_dispatch("com.minis.keycat.changed", &token, dispatch_get_main_queue(), ^(int t) {
+        @try {
+            if (gView) {
+                [gView reloadPrefs];
+                if (!KCEnabled()) [gView stopAnim];
+            }
+            if (gHud) [gHud setNeedsDisplay];
+        } @catch (NSException *e) { }
+    });
+}
+
 __attribute__((constructor)) static void KeyCatInit(void) {
     @autoreleasepool {
         if (KCSkipProcess()) return;
         if (!KCEnabled()) return;
+        KCWatchPrefs();
         if (KCIsExtension()) {
             Class cls = objc_getClass("UIInputViewController");
             if (cls) {
