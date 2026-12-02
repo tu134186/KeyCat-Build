@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.7"
+#define KC_VER "0.8"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -120,7 +120,7 @@ static NSArray *KCWindows(void);
         _expr = 0;
         _sc = 0.62;
         _posXFrac = 0.185;
-        _posY = 120.0;
+        _posY = 130.0;
         _now = CACurrentMediaTime();
         _nextHit = _now + 0.4;
         _tip = CGPointMake(-1, -1);
@@ -134,7 +134,6 @@ static NSArray *KCWindows(void);
 - (void)startAnim {
     if (_running) return;
     _running = YES;
-    [self reloadPrefs];
     _bounce = 1.0;
     _nextHit = CACurrentMediaTime() + 0.25;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
@@ -144,23 +143,12 @@ static NSArray *KCWindows(void);
 }
 
 - (void)reloadPrefs {
-    // 0.7 之前的旧位置/大小作废，统一回到新的默认值（猫变小、默认坐在工具栏）
-    if (KCNum(@"cfgVer", 0) < 0.7) {
-        _posXFrac = 0.185;
-        _posY = 120.0;
-        _sc = 0.62;
-        CFPreferencesSetAppValue(CFSTR("posXFrac"), (__bridge CFPropertyListRef)@(_posXFrac), CFSTR(KC_PREF));
-        CFPreferencesSetAppValue(CFSTR("posY"), (__bridge CFPropertyListRef)@(_posY), CFSTR(KC_PREF));
-        CFPreferencesSetAppValue(CFSTR("size"), (__bridge CFPropertyListRef)@(_sc), CFSTR(KC_PREF));
-        CFPreferencesSetAppValue(CFSTR("cfgVer"), (__bridge CFPropertyListRef)@0.7, CFSTR(KC_PREF));
-        CFPreferencesAppSynchronize(CFSTR(KC_PREF));
-    }
-    _sc = MAX(0.4, MIN(1.5, KCNum(@"size", 0.62)));
-    _posXFrac = KCNum(@"posXFrac", 0.185);
-    _posY = KCNum(@"posY", 120.0);
-    _debug = KCBool(@"debug", NO);
-    _follow = KCBool(@"followTyping", YES);
-    _speed = MAX(0.3, MIN(2.0, KCNum(@"speed", 1.0)));
+    _sc = 0.62;
+    _posXFrac = 0.185;
+    _posY = 130.0;
+    _debug = NO;
+    _follow = YES;
+    _speed = 1.0;
     [self syncHandle];
     [self setNeedsDisplay];
 }
@@ -255,11 +243,7 @@ static NSArray *KCWindows(void);
     }
     if (dead) [_inks removeObjectsAtIndexes:dead];
 
-    // 敲键节奏
-    if (_swingStart <= 0 && _now >= _nextHit && !(_follow && arc4random_uniform(100) < 55)) {
-        [self pickTarget];
-        _swingStart = _now;
-    }
+    // 不打字时手不动：只有点键盘（pokeAt）时才伸长
     if (_swingStart > 0) {
         CGFloat dur = 0.17;
         CGFloat t = (CGFloat)((_now - _swingStart) / dur);
@@ -350,7 +334,7 @@ static NSArray *KCWindows(void);
                        : CGPointMake(50, 130);
 
     CGPoint shoulders[2] = { CGPointMake(34, 88), CGPointMake(66, 88) };
-    CGFloat sway = sinf((float)(_now * 2.2)) * 3.0;
+    CGFloat sway = 0.0;
 
     for (NSInteger i = 0; i < 2; i++) {
         CGPoint sh = shoulders[i];
@@ -818,8 +802,10 @@ static void KCSetupInExtension(UIViewController *vc) {
             gView = v;
             gHandle = h;
         }
+        host.clipsToBounds = NO;
         if (gContainer.superview != host) [host addSubview:gContainer];
         [host bringSubviewToFront:gContainer];
+        gContainer.frame = host.bounds;
         gView.kbRect = host.bounds;
         gHostName = @"keyboard-extension";
         gAttached = YES;
@@ -833,6 +819,20 @@ static void (*orig_viewDidAppear)(id, SEL, BOOL);
 static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
     if (orig_viewDidAppear) orig_viewDidAppear(self, _cmd, animated);
     @try { KCSetupInExtension((UIViewController *)self); } @catch (NSException *e) { }
+}
+
+static void (*orig_viewDidLayoutSubviews)(id, SEL);
+static void hook_viewDidLayoutSubviews(id self, SEL _cmd) {
+    if (orig_viewDidLayoutSubviews) orig_viewDidLayoutSubviews(self, _cmd);
+    @try {
+        if (gView && gView.superview) {
+            if (gView.superview.frame.size.width > 10) {
+                gView.kbRect = gView.superview.bounds;
+            }
+        } else {
+            KCSetupInExtension((UIViewController *)self);
+        }
+    } @catch (NSException *e) { }
 }
 
 #pragma mark - 注入
@@ -901,6 +901,7 @@ __attribute__((constructor)) static void KeyCatInit(void) {
             Class cls = objc_getClass("UIInputViewController");
             if (cls) {
                 MSHookMessageEx(cls, @selector(viewDidAppear:), (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
+                MSHookMessageEx(cls, @selector(viewDidLayoutSubviews), (IMP)hook_viewDidLayoutSubviews, (IMP *)&orig_viewDidLayoutSubviews);
             }
             return;
         }
