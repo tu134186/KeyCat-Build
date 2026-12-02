@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.6"
+#define KC_VER "0.7"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -62,6 +62,7 @@ static NSArray *KCWindows(void) {
 @property (nonatomic) CGPoint p;
 @property (nonatomic) CFTimeInterval born;
 @property (nonatomic) CGFloat r;
+@property (nonatomic) NSInteger hue;   // 0 黄 1 粉
 @end
 
 @implementation KCInk
@@ -83,6 +84,8 @@ static NSArray *KCWindows(void);
 - (void)syncHandle;
 - (void)pokeAt:(CGPoint)p;
 - (void)reloadPrefs;
+- (void)clampPos;
+- (void)resetPos;
 @end
 
 @implementation KeyCatView {
@@ -115,9 +118,9 @@ static NSArray *KCWindows(void);
         self.userInteractionEnabled = NO;
         _inks = [NSMutableArray array];
         _expr = 0;
-        _sc = 0.85;
+        _sc = 0.62;
         _posXFrac = 0.185;
-        _posY = 128.0;
+        _posY = 120.0;
         _now = CACurrentMediaTime();
         _nextHit = _now + 0.4;
         _tip = CGPointMake(-1, -1);
@@ -141,9 +144,20 @@ static NSArray *KCWindows(void);
 }
 
 - (void)reloadPrefs {
-    _sc = MAX(0.4, MIN(1.5, KCNum(@"size", 0.85)));
+    // 0.7 之前的旧位置/大小作废，统一回到新的默认值（猫变小、默认坐在工具栏）
+    if (KCNum(@"cfgVer", 0) < 0.7) {
+        _posXFrac = 0.185;
+        _posY = 120.0;
+        _sc = 0.62;
+        CFPreferencesSetAppValue(CFSTR("posXFrac"), (__bridge CFPropertyListRef)@(_posXFrac), CFSTR(KC_PREF));
+        CFPreferencesSetAppValue(CFSTR("posY"), (__bridge CFPropertyListRef)@(_posY), CFSTR(KC_PREF));
+        CFPreferencesSetAppValue(CFSTR("size"), (__bridge CFPropertyListRef)@(_sc), CFSTR(KC_PREF));
+        CFPreferencesSetAppValue(CFSTR("cfgVer"), (__bridge CFPropertyListRef)@0.7, CFSTR(KC_PREF));
+        CFPreferencesAppSynchronize(CFSTR(KC_PREF));
+    }
+    _sc = MAX(0.4, MIN(1.5, KCNum(@"size", 0.62)));
     _posXFrac = KCNum(@"posXFrac", 0.185);
-    _posY = KCNum(@"posY", 128.0);
+    _posY = KCNum(@"posY", 120.0);
     _debug = KCBool(@"debug", NO);
     _follow = KCBool(@"followTyping", YES);
     _speed = MAX(0.3, MIN(2.0, KCNum(@"speed", 1.0)));
@@ -169,13 +183,29 @@ static NSArray *KCWindows(void);
 
 // 猫的位置：默认坐在工具栏那一行，x 在键盘宽度 18.5% 处，身体中线在键盘顶下方 128pt
 - (CGRect)catRect {
-    CGFloat w = 104.0 * _sc;
-    CGFloat h = 133.0 * _sc;
+    CGFloat w = 100.0 * _sc;
+    CGFloat h = 100.0 * _sc;
     CGFloat u = w / 100.0;
-    CGFloat cxf = _posXFrac;
-    CGFloat by = _posY;
-    CGFloat cx = _kbRect.origin.x + _kbRect.size.width * cxf;
-    return CGRectMake(cx - w * 0.5, _kbRect.origin.y + by - 58.0 * u, w, h);
+    CGFloat cx = _kbRect.origin.x + _kbRect.size.width * _posXFrac;
+    return CGRectMake(cx - w * 0.5, _kbRect.origin.y + _posY - 53.0 * u, w, h);
+}
+
+- (void)clampPos {
+    _posXFrac = MAX(0.08, MIN(0.92, _posXFrac));
+    CGFloat maxY = _kbRect.size.height > 10 ? _kbRect.size.height - 20.0 : 300.0;
+    _posY = MAX(26.0, MIN(maxY, _posY));
+}
+
+- (void)resetPos {
+    _posXFrac = 0.185;
+    _posY = 120.0;
+    _sc = 0.62;
+    CFPreferencesSetAppValue(CFSTR("posXFrac"), (__bridge CFPropertyListRef)@(_posXFrac), CFSTR(KC_PREF));
+    CFPreferencesSetAppValue(CFSTR("posY"), (__bridge CFPropertyListRef)@(_posY), CFSTR(KC_PREF));
+    CFPreferencesSetAppValue(CFSTR("size"), (__bridge CFPropertyListRef)@(_sc), CFSTR(KC_PREF));
+    CFPreferencesAppSynchronize(CFSTR(KC_PREF));
+    [self syncHandle];
+    [self setNeedsDisplay];
 }
 
 #pragma mark 动画
@@ -205,6 +235,7 @@ static NSArray *KCWindows(void);
         k.p = CGPointMake(p.x + cosf(ang) * dist, p.y + sinf(ang) * dist * 0.8);
         k.r = 3.0 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 5.0;
         k.born = _now;
+        k.hue = arc4random_uniform(100) < 68 ? 0 : 1;
         [_inks addObject:k];
     }
     if (_inks.count > 26) [_inks removeObjectsInRange:NSMakeRange(0, _inks.count - 26)];
@@ -271,8 +302,9 @@ static NSArray *KCWindows(void);
 #pragma mark 绘制
 
 - (void)drawInk:(CGContextRef)c {
-    CGContextSetRGBFillColor(c, 0.95, 0.83, 0.16, 1.0);
     for (KCInk *k in _inks) {
+        if (k.hue == 1) CGContextSetRGBFillColor(c, 0.97, 0.60, 0.66, 1.0);
+        else CGContextSetRGBFillColor(c, 0.95, 0.83, 0.16, 1.0);
         CGFloat age = (CGFloat)(_now - k.born) / 1.15;
         if (age >= 1.0) continue;
         CGFloat a = powf(1.0 - age, 0.75) * 0.92;
@@ -285,17 +317,17 @@ static NSArray *KCWindows(void);
 
 - (UIBezierPath *)earLeft {
     UIBezierPath *p = [UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(16, 30)];
-    [p addQuadCurveToPoint:CGPointMake(20, 5) controlPoint:CGPointMake(13, 12)];
-    [p addQuadCurveToPoint:CGPointMake(40, 22) controlPoint:CGPointMake(34, 8)];
+    [p moveToPoint:CGPointMake(14, 26)];
+    [p addQuadCurveToPoint:CGPointMake(19, 2) controlPoint:CGPointMake(12, 10)];
+    [p addQuadCurveToPoint:CGPointMake(36, 18) controlPoint:CGPointMake(30, 5)];
     [p closePath];
     return p;
 }
 - (UIBezierPath *)earRight {
     UIBezierPath *p = [UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(84, 30)];
-    [p addQuadCurveToPoint:CGPointMake(80, 5) controlPoint:CGPointMake(87, 12)];
-    [p addQuadCurveToPoint:CGPointMake(60, 22) controlPoint:CGPointMake(66, 8)];
+    [p moveToPoint:CGPointMake(86, 26)];
+    [p addQuadCurveToPoint:CGPointMake(81, 2) controlPoint:CGPointMake(88, 10)];
+    [p addQuadCurveToPoint:CGPointMake(64, 18) controlPoint:CGPointMake(70, 5)];
     [p closePath];
     return p;
 }
@@ -307,51 +339,60 @@ static NSArray *KCWindows(void);
     CGContextScaleCTM(c, bounce, bounce);
     CGContextTranslateCTM(c, -CGRectGetMidX(r), -CGRectGetMaxY(r));
 
-    CGFloat u = r.size.width / 100.0;      // 设计稿 100 x 128
+    CGFloat u = r.size.width / 100.0;      // 设计稿 100 x 100
     CGContextTranslateCTM(c, r.origin.x, r.origin.y);
     CGContextScaleCTM(c, u, u);
 
-    // 会伸长的手 + 爪子（画在身体前面，看起来像从肚子底下伸出去）
-    CGPoint shoulder = CGPointMake(64, 86);
-    CGPoint tip;
-    if (_tip.x < 0) tip = CGPointMake(30, 150);
-    else tip = CGPointMake((_tip.x - r.origin.x) / u, (_tip.y - r.origin.y) / u);
+    // 目标点（设计坐标）
+    CGPoint target;
+    BOOL hasTarget = (_tip.x > 0);
+    target = hasTarget ? CGPointMake((_tip.x - r.origin.x) / u, (_tip.y - r.origin.y) / u)
+                       : CGPointMake(50, 130);
 
-    UIBezierPath *arm = [UIBezierPath bezierPath];
-    [arm moveToPoint:shoulder];
-    CGPoint ctrl = CGPointMake((shoulder.x + tip.x) * 0.5 + (tip.x > shoulder.x ? 8.0 : -8.0),
-                               (shoulder.y + tip.y) * 0.5 + 4.0);
-    [arm addQuadCurveToPoint:tip controlPoint:ctrl];
-    arm.lineWidth = 13.0;
-    arm.lineCapStyle = kCGLineCapRound;
-    [[UIColor colorWithWhite:0.10 alpha:1.0] setStroke];
-    [arm stroke];
+    CGPoint shoulders[2] = { CGPointMake(34, 88), CGPointMake(66, 88) };
+    CGFloat sway = sinf((float)(_now * 2.2)) * 3.0;
 
-    // 爪子：一个圆 + 三个脚趾
-    [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
-    [[UIBezierPath bezierPathWithArcCenter:tip radius:9.0 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
-    for (NSInteger i = -1; i <= 1; i++) {
-        CGPoint tp = CGPointMake(tip.x + i * 6.5, tip.y + 8.0);
-        [[UIBezierPath bezierPathWithArcCenter:tp radius:3.0 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
+    for (NSInteger i = 0; i < 2; i++) {
+        CGPoint sh = shoulders[i];
+        BOOL active = hasTarget && ((i == 0) == (target.x <= sh.x));
+        CGPoint tp;
+        if (active) {
+            tp = target;
+        } else {
+            // 闲着的那只手自然垂下，轻轻晃
+            tp = CGPointMake(sh.x + (i == 0 ? -2.0 : 2.0) + sway, sh.y + 40.0);
+        }
+        // 手臂
+        UIBezierPath *arm = [UIBezierPath bezierPath];
+        [arm moveToPoint:sh];
+        CGPoint ctrl = CGPointMake((sh.x + tp.x) * 0.5 + (tp.x > sh.x ? 6.0 : -6.0),
+                                   (sh.y + tp.y) * 0.5 + 3.0);
+        [arm addQuadCurveToPoint:tp controlPoint:ctrl];
+        arm.lineWidth = active ? 8.0 : 7.0;
+        arm.lineCapStyle = kCGLineCapRound;
+        [[UIColor colorWithWhite:0.10 alpha:1.0] setStroke];
+        [arm stroke];
+
+        // 爪子
+        [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
+        [[UIBezierPath bezierPathWithArcCenter:tp radius:7.0 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
+        for (NSInteger k = -1; k <= 1; k++) {
+            CGPoint toe = CGPointMake(tp.x + k * 5.4, tp.y + 6.8);
+            [[UIBezierPath bezierPathWithArcCenter:toe radius:2.2 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
+        }
     }
 
     // 身体 + 耳朵
     [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
-    UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(6, 16, 88, 84) cornerRadius:33];
+    UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(7, 12, 86, 84) cornerRadius:32];
     [body fill];
     [[self earLeft] fill];
     [[self earRight] fill];
 
-    // 垂下来的两条小腿
-    UIBezierPath *leg1 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(24, 88, 16, 38) cornerRadius:8];
-    UIBezierPath *leg2 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(58, 88, 16, 38) cornerRadius:8];
-    [leg1 fill];
-    [leg2 fill];
-
     // 腮红
-    CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.55);
-    CGContextFillEllipseInRect(c, CGRectMake(14, 66, 20, 11));
-    CGContextFillEllipseInRect(c, CGRectMake(66, 66, 20, 11));
+    CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.5);
+    CGContextFillEllipseInRect(c, CGRectMake(13, 62, 18, 10));
+    CGContextFillEllipseInRect(c, CGRectMake(69, 62, 18, 10));
 
     // 眼睛
     CGContextSetRGBFillColor(c, 1.0, 1.0, 1.0, 1.0);
@@ -361,47 +402,48 @@ static NSArray *KCWindows(void);
     [[UIColor whiteColor] setStroke];
 
     if (_expr == 1) {
-        [eye moveToPoint:CGPointMake(28, 58)];
-        [eye addQuadCurveToPoint:CGPointMake(44, 58) controlPoint:CGPointMake(36, 44)];
-        [eye moveToPoint:CGPointMake(56, 58)];
-        [eye addQuadCurveToPoint:CGPointMake(72, 58) controlPoint:CGPointMake(64, 44)];
+        [eye moveToPoint:CGPointMake(26, 56)];
+        [eye addQuadCurveToPoint:CGPointMake(42, 56) controlPoint:CGPointMake(34, 42)];
+        [eye moveToPoint:CGPointMake(58, 56)];
+        [eye addQuadCurveToPoint:CGPointMake(74, 56) controlPoint:CGPointMake(66, 42)];
         [eye stroke];
     } else if (_expr == 2) {
-        [eye moveToPoint:CGPointMake(28, 46)];
-        [eye addLineToPoint:CGPointMake(42, 54)];
-        [eye addLineToPoint:CGPointMake(28, 62)];
-        [eye moveToPoint:CGPointMake(72, 46)];
-        [eye addLineToPoint:CGPointMake(58, 54)];
-        [eye addLineToPoint:CGPointMake(72, 62)];
+        [eye moveToPoint:CGPointMake(26, 44)];
+        [eye addLineToPoint:CGPointMake(40, 52)];
+        [eye addLineToPoint:CGPointMake(26, 60)];
+        [eye moveToPoint:CGPointMake(74, 44)];
+        [eye addLineToPoint:CGPointMake(60, 52)];
+        [eye addLineToPoint:CGPointMake(74, 60)];
         [eye stroke];
     } else if (_expr == 3) {
-        [eye moveToPoint:CGPointMake(27, 54)];
-        [eye addLineToPoint:CGPointMake(43, 54)];
-        [eye moveToPoint:CGPointMake(57, 54)];
-        [eye addLineToPoint:CGPointMake(73, 54)];
+        [eye moveToPoint:CGPointMake(25, 52)];
+        [eye addLineToPoint:CGPointMake(41, 52)];
+        [eye moveToPoint:CGPointMake(59, 52)];
+        [eye addLineToPoint:CGPointMake(75, 52)];
         [eye stroke];
     } else {
-        CGContextFillEllipseInRect(c, CGRectMake(27, 43, 17, 21));
-        CGContextFillEllipseInRect(c, CGRectMake(56, 43, 17, 21));
+        CGContextFillEllipseInRect(c, CGRectMake(25, 40, 18, 23));
+        CGContextFillEllipseInRect(c, CGRectMake(57, 40, 18, 23));
         CGContextSetRGBFillColor(c, 0.10, 0.10, 0.10, 1.0);
-        CGContextFillEllipseInRect(c, CGRectMake(32, 49, 7, 8));
-        CGContextFillEllipseInRect(c, CGRectMake(61, 49, 7, 8));
+        CGContextFillEllipseInRect(c, CGRectMake(30, 46, 8, 9));
+        CGContextFillEllipseInRect(c, CGRectMake(62, 46, 8, 9));
     }
 
     // 小嘴
     CGContextSetRGBFillColor(c, 1.0, 1.0, 1.0, 0.9);
-    CGContextFillEllipseInRect(c, CGRectMake(47, 70, 6, 5));
+    CGContextFillEllipseInRect(c, CGRectMake(47, 66, 6, 5));
 
     CGContextRestoreGState(c);
 }
 
 - (void)moveBy:(CGPoint)d {
     if (_kbRect.size.width < 10 || _kbRect.size.height < 10) return;
-    _posXFrac = MAX(0.02, MIN(0.98, _posXFrac + d.x / _kbRect.size.width));
-    _posY = MAX(-160.0, MIN(_kbRect.size.height * 0.95, _posY + d.y));
+    _posXFrac = _posXFrac + d.x / MAX(1.0, _kbRect.size.width);
+    _posY = _posY + d.y;
     CFPreferencesSetAppValue(CFSTR("posXFrac"), (__bridge CFPropertyListRef)@(_posXFrac), CFSTR(KC_PREF));
     CFPreferencesSetAppValue(CFSTR("posY"), (__bridge CFPropertyListRef)@(_posY), CFSTR(KC_PREF));
     CFPreferencesAppSynchronize(CFSTR(KC_PREF));
+    [self clampPos];
     [self syncHandle];
     [self setNeedsDisplay];
 }
@@ -586,6 +628,9 @@ static UIWindow *KCKeyboardWindow(UIView **hostOut) {
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
         tap.numberOfTapsRequired = 2;
         [self addGestureRecognizer:tap];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLong:)];
+        lp.minimumPressDuration = 0.8;
+        [self addGestureRecognizer:lp];
     }
     return self;
 }
@@ -598,6 +643,9 @@ static UIWindow *KCKeyboardWindow(UIView **hostOut) {
 - (void)onTap:(UITapGestureRecognizer *)g {
     [self.cat toggleSize];
     if (gHud) [gHud setNeedsDisplay];
+}
+- (void)onLong:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) [self.cat resetPos];
 }
 @end
 
@@ -693,6 +741,7 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     }
     gKB = kbScreen;
     gView.kbRect = kbScreen;
+    [gView clampPos];
     KCAttach();
     gView.frame = gView.superview ? gView.superview.bounds : gWin.bounds;
     [gView startAnim];
