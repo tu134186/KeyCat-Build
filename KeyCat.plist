@@ -1,1 +1,1 @@
-{ Filter = { Bundles = ( "com.apple.UIKit", "com.tencent.xin" ); }; }
+{ Filter = { Bundles = ( "com.apple.UIKit", "com.tencent.xin", "com.tencent.wetype", "com.tencent.wetype.keyboard", "com.tencent.wetype.WXKeyboard", "com.tencent.wetype.Keyboard", "com.tencent.wetype.extension", "com.tencent.wetype.KeyboardExtension", "com.tencent.wetype.keyboard.extension" ); }; }
