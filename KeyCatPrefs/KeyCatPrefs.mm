@@ -1,4 +1,5 @@
 #import <Preferences/PSListController.h>
+#import <Preferences/PSSpecifier.h>
 #import <notify.h>
 
 #define KC_DOMAIN "com.minis.keycat"
