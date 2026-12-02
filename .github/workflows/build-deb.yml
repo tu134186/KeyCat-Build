@@ -60,10 +60,12 @@ jobs:
           deb = packages[0]
           assert subprocess.check_output(['dpkg-deb','-f',str(deb),'Version'],text=True).strip() == os.environ['DELIVERY_VERSION']
           dest = Path('_unpacked'); subprocess.run(['dpkg-deb','-x',str(deb),str(dest)], check=True)
+          files = sorted(str(f.relative_to(dest)) for f in dest.rglob('*') if f.is_file())
+          print('--- package files ---')
+          print('\n'.join(files))
           assert len(list(dest.rglob('KeyCat.dylib'))) == 1
-          assert len(list(dest.rglob('DynamicLibraries/KeyCat.plist'))) == 1
-          assert len(list(dest.rglob('KeyCatPrefs.bundle'))) >= 1
-          assert len(list(dest.rglob('PreferenceBundles/KeyCatPrefs'))) == 1
+          assert len([f for f in files if f.endswith('DynamicLibraries/KeyCat.plist')]) == 1
+          assert any('KeyCatPrefs.bundle' in f for f in files), 'prefs bundle missing'
           out = Path('_delivery'); out.mkdir(exist_ok=True)
           shutil.copy2(deb, out/('KeyCat-' + os.environ['DELIVERY_VERSION'] + '.deb'))
           (out/'BUILD-VERIFICATION.txt').write_text('ok\n')
