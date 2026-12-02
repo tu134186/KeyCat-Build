@@ -1,0 +1,85 @@
+name: Build KeyCat DEB
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths: ['.ci/build-request']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keycat-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          version = next(s.split(':',1)[1].strip() for s in Path('control').read_text().splitlines() if s.startswith('Version:'))
+          assert version == Path('VERSION.txt').read_text().strip(), (version, Path('VERSION.txt').read_text())
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('DELIVERY_VERSION=' + version + '\n')
+          print('version', version)
+          PY
+
+      - name: Install build dependencies
+        run: |
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          brew install ldid xz dpkg
+          if ! find "$HOME/theos/sdks" -maxdepth 1 -name '*.sdk' -type d | grep -q .; then
+            git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+            cp -R "$RUNNER_TEMP/theos-sdks/"*.sdk "$HOME/theos/sdks/"
+          fi
+
+      - name: Fix script permissions
+        run: chmod 755 layout/DEBIAN/postinst || true
+
+      - name: Compile DEB
+        run: |
+          set -o pipefail
+          make clean package FINALPACKAGE=1 2>&1 | tee build-output.log
+
+      - name: Verify package
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess, shutil, hashlib, os
+          packages = list(Path('packages').glob('*.deb'))
+          assert len(packages) == 1, packages
+          deb = packages[0]
+          assert subprocess.check_output(['dpkg-deb','-f',str(deb),'Version'],text=True).strip() == os.environ['DELIVERY_VERSION']
+          dest = Path('_unpacked'); subprocess.run(['dpkg-deb','-x',str(deb),str(dest)], check=True)
+          assert len(list(dest.rglob('KeyCat.dylib'))) == 1
+          assert len(list(dest.rglob('KeyCat.plist'))) == 1
+          out = Path('_delivery'); out.mkdir(exist_ok=True)
+          shutil.copy2(deb, out/('KeyCat-' + os.environ['DELIVERY_VERSION'] + '.deb'))
+          (out/'BUILD-VERIFICATION.txt').write_text('ok\n')
+          files = sorted(out.iterdir())
+          (out/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in files))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: KeyCat-${{ env.DELIVERY_VERSION }}
+          path: _delivery/*
+          if-no-files-found: error
+
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyCat-${{ env.DELIVERY_VERSION }}-logs
+          path: build-output.log
+          if-no-files-found: warn
