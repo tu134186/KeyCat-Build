@@ -5,12 +5,17 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <substrate.h>
+#import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.3"
+#define KC_VER "0.5"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
+static UIView *gHud = nil;
+static BOOL gAttached = NO;
+static CGRect gKB = CGRectZero;
 
 #pragma mark - 偏好
 
@@ -71,6 +76,7 @@ static NSArray *KCWindows(void);
 @interface KeyCatView : UIView
 @property (nonatomic) CGRect kbRect;
 @property (nonatomic, weak) UIView *handle;
+@property (nonatomic) BOOL autoKB;   // 挂在键盘扩展里时，键盘范围 = 自己的 bounds
 - (void)startAnim;
 - (void)stopAnim;
 - (CGRect)catRect;
@@ -361,6 +367,15 @@ static NSArray *KCWindows(void);
     CGContextRestoreGState(c);
 }
 
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.autoKB && !CGRectEqualToRect(_kbRect, self.bounds)) {
+        self.kbRect = self.bounds;
+        [self syncHandle];
+        [self setNeedsDisplay];
+    }
+}
+
 - (void)moveBy:(CGPoint)d {
     if (_kbRect.size.width < 10 || _kbRect.size.height < 10) return;
     _posXFrac = MAX(0.02, MIN(0.98, _posXFrac + d.x / _kbRect.size.width));
@@ -389,39 +404,15 @@ static NSArray *KCWindows(void);
 }
 
 - (void)drawDiag:(CGContextRef)c {
-    // 键盘范围 红框 / 猫范围 绿框
-    // 顶部品红条：用来确认浮层到底有没有渲染出来
+    // 键盘范围 红框 / 猫范围 绿框 / 顶部品红条
     CGContextSetRGBFillColor(c, 1, 0, 1, 1);
-    CGContextFillRect(c, CGRectMake(0, 0, self.bounds.size.width, 5));
+    CGContextFillRect(c, CGRectMake(0, 0, self.bounds.size.width, 4));
 
     CGContextSetRGBStrokeColor(c, 1, 0.15, 0.15, 0.95);
     CGContextSetLineWidth(c, 2.0);
     CGContextStrokeRect(c, _kbRect);
     CGContextSetRGBStrokeColor(c, 0.1, 0.95, 0.35, 0.95);
     CGContextStrokeRect(c, [self catRect]);
-
-    NSMutableString *t = [NSMutableString string];
-    [t appendFormat:@"KeyCat v%s  %dx%d  kb=(%.0f,%.0f,%.0f,%.0f)\n",
-        KC_VER, (int)UIScreen.mainScreen.bounds.size.width, (int)UIScreen.mainScreen.bounds.size.height,
-        _kbRect.origin.x, _kbRect.origin.y, _kbRect.size.width, _kbRect.size.height];
-    [t appendFormat:@"host=%@\n", gHostName];
-    CGRect cr = [self catRect];
-    [t appendFormat:@"cat=(%.0f,%.0f,%.0f,%.0f)  x=%.3f y=%.0f sc=%.2f\n",
-        cr.origin.x, cr.origin.y, cr.size.width, cr.size.height, _posXFrac, _posY, _sc];
-    NSArray *ws = KCWindows();
-    for (UIWindow *w in ws) {
-        NSString *cls = NSStringFromClass([w class]);
-        if ([cls length] > 26) cls = [cls substringToIndex:26];
-        [t appendFormat:@"%.0f %@ %@\n", w.windowLevel, w.isHidden ? @"H" : @"-", cls];
-    }
-
-    NSDictionary *attr = @{ NSFontAttributeName: [UIFont fontWithName:@"Menlo" size:9.0] ?: [UIFont systemFontOfSize:9],
-                            NSForegroundColorAttributeName: [UIColor whiteColor] };
-    CGSize sz = [t sizeWithAttributes:attr];
-    CGRect bg = CGRectMake(4, 44, sz.width + 10, sz.height + 8);
-    CGContextSetRGBFillColor(c, 0, 0, 0, 0.62);
-    CGContextFillRect(c, bg);
-    [t drawInRect:CGRectMake(9, 48, sz.width, sz.height) withAttributes:attr];
 }
 
 - (void)drawRect:(CGRect)rect {
@@ -450,12 +441,14 @@ static NSArray *KCWindows(void);
 
 @end
 
-#pragma mark - 浮层（v0.3：优先挂到键盘自己的窗口里）
+#pragma mark - 浮层 v0.4
 
-static UIWindow *gWin = nil;          // 兜底窗口
+static UIWindow *gWin = nil;        // 我们的窗口：只放 HUD（保证一定看得见）
+static UIView *gContainer = nil;    // 猫的容器：优先挂进键盘窗口
 static KeyCatView *gView = nil;
 static UIView *gHandle = nil;
-static UIView *gHost = nil;           // 当前挂载的父视图
+static UIWindowScene *gScene = nil;
+
 static UIWindowScene *KCBestScene(void) {
     UIApplication *app = [UIApplication sharedApplication];
     if (!app) return nil;
@@ -473,7 +466,6 @@ static BOOL KCClassHas(UIView *v, NSString *key) {
     return [NSStringFromClass([v class]) rangeOfString:key].location != NSNotFound;
 }
 
-// 在视图树里找“键盘本体”的宿主（UIInputSetHostView / _UIRemoteView 的容器）
 static UIView *KCFindInputHost(UIView *root) {
     NSMutableArray *q = [NSMutableArray arrayWithObject:root];
     for (NSInteger depth = 0; depth < 6 && q.count; depth++) {
@@ -487,7 +479,6 @@ static UIView *KCFindInputHost(UIView *root) {
     return nil;
 }
 
-// 找键盘窗口（UITextEffectsWindow / UIRemoteKeyboardWindow 这一类）
 static UIWindow *KCKeyboardWindow(UIView **hostOut) {
     UIWindow *best = nil; UIView *bestHost = nil; CGFloat bestArea = 0;
     for (UIWindow *w in KCWindows()) {
@@ -495,7 +486,7 @@ static UIWindow *KCKeyboardWindow(UIView **hostOut) {
         if (!([cls rangeOfString:@"TextEffects"].location != NSNotFound ||
               [cls rangeOfString:@"Keyboard"].location != NSNotFound)) continue;
         if (w.isHidden) continue;
-        UIView *root = w.rootViewController.view ?: w;
+        UIView *root = w.rootViewController.view ? (w.rootViewController.view ?: w) : w;
         UIView *host = KCFindInputHost(root);
         UIView *use = host ? (host.superview ? host.superview : host) : root;
         CGFloat a = w.bounds.size.width * w.bounds.size.height;
@@ -505,15 +496,54 @@ static UIWindow *KCKeyboardWindow(UIView **hostOut) {
     return best;
 }
 
-static void KCBumpLevel(void) {
-    CGFloat maxLv = 0;
-    for (UIWindow *w in KCWindows()) {
-        if (w == gWin || w.isHidden) continue;
-        if (w.windowLevel > maxLv && w.windowLevel < 1.0e9) maxLv = w.windowLevel;
-    }
-    CGFloat want = maxLv + 100.0;
-    if (gWin.windowLevel < want) gWin.windowLevel = want;
+#pragma mark HUD
+
+@interface KCHudView : UIView
+@end
+
+@implementation KCHudView
+{
+    NSInteger _tick;
 }
+
+- (NSString *)statusText {
+    NSMutableString *t = [NSMutableString string];
+    [t appendFormat:@"KeyCat v%s  host=%@  attach=%d\n", KC_VER, gHostName, gAttached ? 1 : 0];
+    [t appendFormat:@"kb=(%.0f,%.0f,%.0f,%.0f)\n", gKB.origin.x, gKB.origin.y, gKB.size.width, gKB.size.height];
+    if (gView) {
+        CGRect cr = [gView catRect];
+        [t appendFormat:@"cat=(%.0f,%.0f,%.0f,%.0f) sc=%.2f\n", cr.origin.x, cr.origin.y, cr.size.width, cr.size.height,
+            [(id)gView valueForKey:@"_sc"] ? [[(id)gView valueForKey:@"_sc"] floatValue] : 0];
+    }
+    NSArray *ws = KCWindows();
+    NSInteger n = 0;
+    for (UIWindow *w in ws) {
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls length] > 24) cls = [cls substringToIndex:24];
+        [t appendFormat:@"%.0f %@ %@\n", w.windowLevel, w.isHidden ? @"H" : @"-", cls];
+        if (++n > 5) break;
+    }
+    return t;
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    if (!c) return;
+    CGContextClearRect(c, rect);
+    CGContextSetRGBFillColor(c, 1, 0, 1, 1);
+    CGContextFillRect(c, CGRectMake(0, 0, self.bounds.size.width, 4));
+
+    NSDictionary *attr = @{ NSFontAttributeName: [UIFont fontWithName:@"Menlo" size:9.0] ?: [UIFont systemFontOfSize:9],
+                            NSForegroundColorAttributeName: [UIColor whiteColor] };
+    NSString *t = [self statusText];
+    CGSize sz = [t sizeWithAttributes:attr];
+    CGContextSetRGBFillColor(c, 0, 0, 0, 0.66);
+    CGContextFillRect(c, CGRectMake(4, 40, sz.width + 10, sz.height + 8));
+    [t drawInRect:CGRectMake(9, 44, sz.width, sz.height) withAttributes:attr];
+}
+@end
+
+#pragma mark 容器
 
 @interface KCRootView : UIView
 @end
@@ -543,57 +573,87 @@ static void KCBumpLevel(void) {
     CGPoint t = [g translationInView:self.superview];
     [g setTranslation:CGPointZero inView:self.superview];
     [self.cat moveBy:t];
+    if (gHud) [gHud setNeedsDisplay];
 }
-- (void)onTap:(UITapGestureRecognizer *)g { [self.cat toggleSize]; }
+- (void)onTap:(UITapGestureRecognizer *)g {
+    [self.cat toggleSize];
+    if (gHud) [gHud setNeedsDisplay];
+}
 @end
 
-static void KCBuildWindow(void) {
+#pragma mark 搭建
+
+static void KCBuild(void) {
     UIWindowScene *sc = KCBestScene();
     if (!sc) return;
+    gScene = sc;
+
+    // 1. HUD 窗口（2200 层，保证在 App 内容之上）
     gWin = [[UIWindow alloc] initWithWindowScene:sc];
     gWin.backgroundColor = [UIColor clearColor];
     gWin.opaque = NO;
+    gWin.userInteractionEnabled = NO;
     gWin.windowLevel = 2200.0;
-    gWin.hidden = YES;
+    gWin.frame = sc.coordinateSpace.bounds;
 
     UIViewController *vc = [[UIViewController alloc] init];
-    KCRootView *root = [[KCRootView alloc] initWithFrame:sc.coordinateSpace.bounds];
+    UIView *root = [[UIView alloc] initWithFrame:gWin.bounds];
     root.backgroundColor = [UIColor clearColor];
+    root.userInteractionEnabled = NO;
     vc.view = root;
     gWin.rootViewController = vc;
 
-    KeyCatView *v = [[KeyCatView alloc] initWithFrame:root.bounds];
+    KCHudView *hud = [[KCHudView alloc] initWithFrame:root.bounds];
+    hud.backgroundColor = [UIColor clearColor];
+    hud.userInteractionEnabled = NO;
+    hud.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [root addSubview:hud];
+    gHud = hud;
+
+    // 2. 猫的容器（先挂在 HUD 窗口里，之后尽量搬进键盘窗口）
+    KCRootView *container = [[KCRootView alloc] initWithFrame:root.bounds];
+    container.backgroundColor = [UIColor clearColor];
+    container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+    KeyCatView *v = [[KeyCatView alloc] initWithFrame:container.bounds];
     v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [root addSubview:v];
-    gView = v;
+    [container addSubview:v];
 
     KCHandleView *h = [[KCHandleView alloc] initWithFrame:CGRectMake(0, 0, 60, 60)];
     h.cat = v;
     v.handle = h;
-    [root addSubview:h];
+    [container addSubview:h];
+
+    [root addSubview:container];
+
+    gContainer = container;
+    gView = v;
     gHandle = h;
+    gWin.hidden = YES;
 }
 
-// 把猫挂到键盘窗口里（这一步是关键：远程键盘层压不住，只能进它的视图树）
-static BOOL KCAttach(void) {
-    if (!gView) return NO;
+static void KCAttach(void) {
+    if (!gContainer || !gView) return;
     UIView *host = nil;
     UIWindow *kw = KCKeyboardWindow(&host);
-    if (!kw || !host) return NO;
-    UIView *container = gView.superview;
-    if (!container) return NO;
-    if (container.superview != host) {
-        [container removeFromSuperview];
-        container.frame = host.bounds;
-        container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [host addSubview:container];
+    if (!kw || !host) {
+        gAttached = NO;
+        gHostName = @"own-window";
+        if (gContainer.superview != gWin.rootViewController.view) {
+            [gContainer removeFromSuperview];
+            gContainer.frame = gWin.bounds;
+            [gWin.rootViewController.view addSubview:gContainer];
+        }
+        return;
     }
-    [host bringSubviewToFront:container];
-    gHost = host;
+    if (gContainer.superview != host) {
+        [gContainer removeFromSuperview];
+        gContainer.frame = host.bounds;
+        [host addSubview:gContainer];
+    }
+    [host bringSubviewToFront:gContainer];
+    gAttached = YES;
     gHostName = NSStringFromClass([host class]);
-    // 附着成功后，兜底窗口隐藏，避免画两遍
-    if (gWin) gWin.hidden = YES;
-    return YES;
 }
 
 static void KCHide(void) {
@@ -602,39 +662,77 @@ static void KCHide(void) {
 }
 
 static void KCApplyKeyboardFrame(CGRect kbScreen) {
+    if (!gView) KCBuild();
     if (!gView) return;
     if (!KCEnabled()) { KCHide(); return; }
     if (kbScreen.size.height < 40 || kbScreen.origin.y > UIScreen.mainScreen.bounds.size.height - 30) {
         KCHide();
         return;
     }
+    gKB = kbScreen;
     gView.kbRect = kbScreen;
-
-    BOOL attached = KCAttach();
-    if (!attached) {
-        // 兜底：用我们自己的窗口
-        KCBumpLevel();
-        gWin.hidden = NO;
-        gHost = nil;
-        gHostName = @"own-window";
-        gView.frame = gWin.bounds;
-    } else {
-        gView.frame = gView.superview.bounds;
-    }
-
-    [gView setNeedsDisplay];
+    KCAttach();
+    gView.frame = gView.superview ? gView.superview.bounds : gWin.bounds;
     [gView startAnim];
     [gView syncHandle];
+    [gView setNeedsDisplay];
+    gWin.hidden = NO;
+    [gHud setNeedsDisplay];
+}
+
+#pragma mark - 键盘扩展模式（关键）
+
+static BOOL KCIsExtension(void) {
+    NSString *p = [[NSBundle mainBundle] bundlePath] ?: @"";
+    return [p hasSuffix:@".appex"];
+}
+
+static void KCSetupInExtension(UIViewController *vc) {
+    @try {
+        UIView *host = vc.view;
+        if (!host) return;
+        if (!gView) {
+            KCRootView *container = [[KCRootView alloc] initWithFrame:host.bounds];
+            container.backgroundColor = [UIColor clearColor];
+            container.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+            KeyCatView *v = [[KeyCatView alloc] initWithFrame:container.bounds];
+            v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            v.autoKB = YES;
+            [container addSubview:v];
+
+            KCHandleView *h = [[KCHandleView alloc] initWithFrame:CGRectMake(0, 0, 60, 60)];
+            h.cat = v;
+            v.handle = h;
+            [container addSubview:h];
+
+            gContainer = container;
+            gView = v;
+            gHandle = h;
+        }
+        if (gContainer.superview != host) [host addSubview:gContainer];
+        [host bringSubviewToFront:gContainer];
+        gView.kbRect = host.bounds;
+        gHostName = @"keyboard-extension";
+        gAttached = YES;
+        [gView startAnim];
+        [gView syncHandle];
+    } @catch (NSException *e) { }
+}
+
+static void (*orig_viewDidAppear)(id, SEL, BOOL);
+static void hook_viewDidAppear(id self, SEL _cmd, BOOL animated) {
+    if (orig_viewDidAppear) orig_viewDidAppear(self, _cmd, animated);
+    @try { KCSetupInExtension((UIViewController *)self); } @catch (NSException *e) { }
 }
 
 #pragma mark - 注入
+
 
 static BOOL KCSkipProcess(void) {
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"";
     if (bid.length == 0) return YES;
     if ([bid isEqualToString:@"com.apple.springboard"]) return YES;
-    if ([bid containsString:@"keyboard"]) return YES;
-    if ([bid containsString:@".Keyboard"]) return YES;
     if ([bid hasPrefix:@"com.apple.WebKit"]) return YES;
     return NO;
 }
@@ -646,7 +744,6 @@ static void KCSetup(void) {
         [nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification *note) {
             @try {
-                if (!gView) KCBuildWindow();
                 CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
                 KCApplyKeyboardFrame(end);
             } @catch (NSException *e) { }
@@ -655,7 +752,6 @@ static void KCSetup(void) {
         [nc addObserverForName:UIKeyboardWillChangeFrameNotification object:nil queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification *note) {
             @try {
-                if (!gView) KCBuildWindow();
                 CGRect end = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
                 if (!gView) return;
                 KCApplyKeyboardFrame(end);
@@ -678,6 +774,13 @@ __attribute__((constructor)) static void KeyCatInit(void) {
     @autoreleasepool {
         if (KCSkipProcess()) return;
         if (!KCEnabled()) return;
+        if (KCIsExtension()) {
+            Class cls = objc_getClass("UIInputViewController");
+            if (cls) {
+                MSHookMessageEx(cls, @selector(viewDidAppear:), (IMP)hook_viewDidAppear, (IMP *)&orig_viewDidAppear);
+            }
+            return;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{ KCSetup(); });
     }
 }
