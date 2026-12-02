@@ -311,20 +311,7 @@ static NSArray *KCWindows(void);
     CGContextTranslateCTM(c, r.origin.x, r.origin.y);
     CGContextScaleCTM(c, u, u);
 
-    // 身体 + 耳朵
-    [[UIColor colorWithWhite:0.10 alpha:1.0] setFill];
-    UIBezierPath *body = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(6, 16, 88, 84) cornerRadius:33];
-    [body fill];
-    [[self earLeft] fill];
-    [[self earRight] fill];
-
-    // 垂下来的两条小腿
-    UIBezierPath *leg1 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(24, 88, 16, 38) cornerRadius:8];
-    UIBezierPath *leg2 = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(58, 88, 16, 38) cornerRadius:8];
-    [leg1 fill];
-    [leg2 fill];
-
-    // 会伸长的手（从肚子底下伸出去，末端是一只爪子）
+    // 会伸长的手 + 爪子（画在身体前面，看起来像从肚子底下伸出去）
     CGPoint shoulder = CGPointMake(64, 86);
     CGPoint tip;
     if (_tip.x < 0) tip = CGPointMake(30, 150);
@@ -361,21 +348,6 @@ static NSArray *KCWindows(void);
     [leg1 fill];
     [leg2 fill];
 
-    // 手里的棍子（画在最前面，从肚子底下伸出去）
-    CGPoint hand = CGPointMake(66, 92);
-    CGPoint tip;
-    if (_tip.x < 0) tip = CGPointMake(40, 118);
-    else {
-        tip = CGPointMake((_tip.x - r.origin.x) / u, (_tip.y - r.origin.y) / u);
-    }
-    UIBezierPath *stick = [UIBezierPath bezierPath];
-    [stick moveToPoint:hand];
-    [stick addLineToPoint:tip];
-    stick.lineWidth = 6.0;
-    stick.lineCapStyle = kCGLineCapRound;
-    [[UIColor colorWithWhite:0.09 alpha:1.0] setStroke];
-    [stick stroke];
-
     // 腮红
     CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.55);
     CGContextFillEllipseInRect(c, CGRectMake(14, 66, 20, 11));
@@ -389,14 +361,12 @@ static NSArray *KCWindows(void);
     [[UIColor whiteColor] setStroke];
 
     if (_expr == 1) {
-        // 开心 ^ ^
         [eye moveToPoint:CGPointMake(28, 58)];
         [eye addQuadCurveToPoint:CGPointMake(44, 58) controlPoint:CGPointMake(36, 44)];
         [eye moveToPoint:CGPointMake(56, 58)];
         [eye addQuadCurveToPoint:CGPointMake(72, 58) controlPoint:CGPointMake(64, 44)];
         [eye stroke];
     } else if (_expr == 2) {
-        // 用力 > <
         [eye moveToPoint:CGPointMake(28, 46)];
         [eye addLineToPoint:CGPointMake(42, 54)];
         [eye addLineToPoint:CGPointMake(28, 62)];
@@ -405,7 +375,6 @@ static NSArray *KCWindows(void);
         [eye addLineToPoint:CGPointMake(72, 62)];
         [eye stroke];
     } else if (_expr == 3) {
-        // 眨眼 － －
         [eye moveToPoint:CGPointMake(27, 54)];
         [eye addLineToPoint:CGPointMake(43, 54)];
         [eye moveToPoint:CGPointMake(57, 54)];
@@ -414,53 +383,16 @@ static NSArray *KCWindows(void);
     } else {
         CGContextFillEllipseInRect(c, CGRectMake(27, 43, 17, 21));
         CGContextFillEllipseInRect(c, CGRectMake(56, 43, 17, 21));
-        // 眼睛里的小反光（黑点）
         CGContextSetRGBFillColor(c, 0.10, 0.10, 0.10, 1.0);
         CGContextFillEllipseInRect(c, CGRectMake(32, 49, 7, 8));
         CGContextFillEllipseInRect(c, CGRectMake(61, 49, 7, 8));
     }
 
-    // 小嘴 / 胡须点
+    // 小嘴
     CGContextSetRGBFillColor(c, 1.0, 1.0, 1.0, 0.9);
     CGContextFillEllipseInRect(c, CGRectMake(47, 70, 6, 5));
 
     CGContextRestoreGState(c);
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    if (self.autoKB && !CGRectEqualToRect(_kbRect, self.bounds)) {
-        self.kbRect = self.bounds;
-        [self syncHandle];
-        [self setNeedsDisplay];
-    }
-}
-
-- (void)moveBy:(CGPoint)d {
-    if (_kbRect.size.width < 10 || _kbRect.size.height < 10) return;
-    _posXFrac = MAX(0.02, MIN(0.98, _posXFrac + d.x / _kbRect.size.width));
-    _posY = MAX(-160.0, MIN(_kbRect.size.height * 0.95, _posY + d.y));
-    CFPreferencesSetAppValue(CFSTR("posXFrac"), (__bridge CFPropertyListRef)@(_posXFrac), CFSTR(KC_PREF));
-    CFPreferencesSetAppValue(CFSTR("posY"), (__bridge CFPropertyListRef)@(_posY), CFSTR(KC_PREF));
-    CFPreferencesAppSynchronize(CFSTR(KC_PREF));
-    [self syncHandle];
-    [self setNeedsDisplay];
-}
-
-- (void)toggleSize {
-    _sc = (_sc > 0.92) ? 0.85 : 1.0;
-    CFPreferencesSetAppValue(CFSTR("size"), (__bridge CFPropertyListRef)@(_sc), CFSTR(KC_PREF));
-    CFPreferencesAppSynchronize(CFSTR(KC_PREF));
-    [self syncHandle];
-    [self setNeedsDisplay];
-}
-
-- (void)syncHandle {
-    if (!self.handle) return;
-    CGRect r = CGRectInset([self catRect], -14, -14);
-    r.origin.x = MAX(0, r.origin.x);
-    r.origin.y = MAX(0, MIN(r.origin.y, self.bounds.size.height - 10));
-    self.handle.frame = r;
 }
 
 - (void)drawDiag:(CGContextRef)c {
