@@ -44,7 +44,10 @@ static NSArray *KCWindows(void) {
         if (![sc isKindOfClass:[UIWindowScene class]]) continue;
         for (UIWindow *w in ((UIWindowScene *)sc).windows) if (![arr containsObject:w]) [arr addObject:w];
     }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     for (UIWindow *w in app.windows) if (![arr containsObject:w]) [arr addObject:w];
+#pragma clang diagnostic pop
     return arr;
 }
 
