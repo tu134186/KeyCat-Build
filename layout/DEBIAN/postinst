@@ -1,0 +1,11 @@
+#!/bin/sh
+# roothide 下这些目录是符号链接，绝对不要 rm 任何 dylib
+DL=/Library/MobileSubstrate/DynamicLibraries
+PATCH=/usr/lib/DynamicPatches/AutoPatches.dylib
+echo "[keycat] installing"
+echo "[keycat] dylib: $(ls -l $DL/KeyCat.dylib 2>&1)"
+ln -sf "$PATCH" "$DL/KeyCat.dylib.roothidepatch"
+echo "[keycat] marker: $(ls -l $DL/KeyCat.dylib.roothidepatch 2>&1)"
+chown mobile:wheel "$DL/KeyCat.dylib" 2>/dev/null
+chmod 644 "$DL/KeyCat.dylib" 2>/dev/null
+exit 0
