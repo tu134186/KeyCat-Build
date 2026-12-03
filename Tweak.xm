@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.17"
+#define KC_VER "0.18"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -1569,7 +1569,10 @@ static void KCSetup(void) {
 
         [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:[NSOperationQueue mainQueue]
                     usingBlock:^(NSNotification *note) {
-            @try { KCHide(); } @catch (NSException *e) { }
+            @try {
+                KCHide();
+                KCModeSet(0);      // 收起键盘就回到"广场"默认
+            } @catch (NSException *e) { }
         }];
 
         // 键盘扩展转发过来的点击（App 侧画广场时用）
@@ -1617,6 +1620,7 @@ __attribute__((constructor)) static void KeyCatInit(void) {
             }
             return;
         }
+        KCModeSet(0);
         dispatch_async(dispatch_get_main_queue(), ^{ KCSetup(); });
     }
 }
