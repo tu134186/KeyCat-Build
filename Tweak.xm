@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.13"
+#define KC_VER "0.14"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -374,8 +374,10 @@ static NSArray *KCWindows(void);
             _jumpT += 0.05;
             if (_jumpT >= 1.0) { _jumpT = 0; _idleAction = 0; }
         }
+        BOOL fury = (_now < _angryUntil) && (_now - _lastTap < 2.0);
         for (NSInteger i = 0; i < 4; i++) {
             if (_legKick[i] > 0.001) _legKick[i] *= 0.80;
+            if (fury) _legKick[i] = MAX(_legKick[i], 0.95);   // 发火时四条腿一起乱蹬
         }
     }
 
@@ -453,6 +455,7 @@ static NSArray *KCWindows(void);
 - (void)drawKitty:(CGContextRef)c rect:(CGRect)r {
     // 设计空间 100x100，地面 y=100
     BOOL lying = (_now - _lastTap < 0.40);
+    BOOL angry = (_now < _angryUntil) && (_now - _lastTap < 2.0);
     CGFloat walk = sinf((float)_walkPhase);
     CGFloat bob = (_idleAction == 2) ? -8.0 * sinf((float)(_jumpT * M_PI)) : walk * 1.2;
     if (_idleAction == 2) bob += -6.0 * fabs(sinf((float)(_jumpT * M_PI)));
@@ -514,16 +517,32 @@ static NSArray *KCWindows(void);
         [eR closePath];
         [eR fill];
 
-        // 眼睛（往上看键）
-        CGContextSetRGBFillColor(c, 1, 1, 1, 1);
-        CGContextFillEllipseInRect(c, CGRectMake(60, 50, 12, 14));
-        CGContextFillEllipseInRect(c, CGRectMake(76, 50, 12, 14));
-        CGContextSetRGBFillColor(c, 0.06, 0.06, 0.06, 1);
-        CGContextFillEllipseInRect(c, CGRectMake(62, 48, 6, 7));
-        CGContextFillEllipseInRect(c, CGRectMake(78, 48, 6, 7));
-        CGContextSetRGBFillColor(c, 1, 1, 1, 0.9);
-        CGContextFillEllipseInRect(c, CGRectMake(63, 46.5, 2.6, 2.6));
-        CGContextFillEllipseInRect(c, CGRectMake(79, 46.5, 2.6, 2.6));
+        // 眼睛（往上看键；发火时变凶）
+        if (angry) {
+            UIBezierPath *brow = [UIBezierPath bezierPath];
+            brow.lineWidth = 4.0;
+            brow.lineCapStyle = kCGLineCapRound;
+            [[UIColor whiteColor] setStroke];
+            [brow moveToPoint:CGPointMake(58, 48)];
+            [brow addLineToPoint:CGPointMake(68, 54)];
+            [brow moveToPoint:CGPointMake(90, 48)];
+            [brow addLineToPoint:CGPointMake(80, 54)];
+            [brow moveToPoint:CGPointMake(60, 60)];
+            [brow addLineToPoint:CGPointMake(68, 56)];
+            [brow moveToPoint:CGPointMake(88, 60)];
+            [brow addLineToPoint:CGPointMake(80, 56)];
+            [brow stroke];
+        } else {
+            CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+            CGContextFillEllipseInRect(c, CGRectMake(60, 50, 12, 14));
+            CGContextFillEllipseInRect(c, CGRectMake(76, 50, 12, 14));
+            CGContextSetRGBFillColor(c, 0.06, 0.06, 0.06, 1);
+            CGContextFillEllipseInRect(c, CGRectMake(62, 48, 6, 7));
+            CGContextFillEllipseInRect(c, CGRectMake(78, 48, 6, 7));
+            CGContextSetRGBFillColor(c, 1, 1, 1, 0.9);
+            CGContextFillEllipseInRect(c, CGRectMake(63, 46.5, 2.6, 2.6));
+            CGContextFillEllipseInRect(c, CGRectMake(79, 46.5, 2.6, 2.6));
+        }
         // 腮红
         CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.45);
         CGContextFillEllipseInRect(c, CGRectMake(56, 62, 10, 6));
@@ -572,19 +591,57 @@ static NSArray *KCWindows(void);
         // 眼睛（跟着视线）
         CGFloat ex = _look * 4.0;
         CGFloat ey = _lookY * 3.0;
-        CGContextSetRGBFillColor(c, 1, 1, 1, 1);
-        CGContextFillEllipseInRect(c, CGRectMake(17 + ex, 36 + ey, 13, 15));
-        CGContextFillEllipseInRect(c, CGRectMake(31 + ex, 36 + ey, 13, 15));
-        CGContextSetRGBFillColor(c, 0.06, 0.06, 0.06, 1);
-        CGContextFillEllipseInRect(c, CGRectMake(20 + ex * 1.4, 39 + ey * 1.3, 6, 7));
-        CGContextFillEllipseInRect(c, CGRectMake(34 + ex * 1.4, 39 + ey * 1.3, 6, 7));
-        CGContextSetRGBFillColor(c, 1, 1, 1, 0.9);
-        CGContextFillEllipseInRect(c, CGRectMake(21 + ex * 1.4, 37.5 + ey, 2.6, 2.6));
-        CGContextFillEllipseInRect(c, CGRectMake(35 + ex * 1.4, 37.5 + ey, 2.6, 2.6));
+        if (angry) {
+            UIBezierPath *brow = [UIBezierPath bezierPath];
+            brow.lineWidth = 4.0;
+            brow.lineCapStyle = kCGLineCapRound;
+            [[UIColor whiteColor] setStroke];
+            [brow moveToPoint:CGPointMake(14, 33)];
+            [brow addLineToPoint:CGPointMake(25, 39)];
+            [brow moveToPoint:CGPointMake(46, 33)];
+            [brow addLineToPoint:CGPointMake(35, 39)];
+            [brow moveToPoint:CGPointMake(16, 46)];
+            [brow addLineToPoint:CGPointMake(25, 42)];
+            [brow moveToPoint:CGPointMake(44, 46)];
+            [brow addLineToPoint:CGPointMake(35, 42)];
+            [brow stroke];
+        } else {
+            CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+            CGContextFillEllipseInRect(c, CGRectMake(17 + ex, 36 + ey, 13, 15));
+            CGContextFillEllipseInRect(c, CGRectMake(31 + ex, 36 + ey, 13, 15));
+            CGContextSetRGBFillColor(c, 0.06, 0.06, 0.06, 1);
+            CGContextFillEllipseInRect(c, CGRectMake(20 + ex * 1.4, 39 + ey * 1.3, 6, 7));
+            CGContextFillEllipseInRect(c, CGRectMake(34 + ex * 1.4, 39 + ey * 1.3, 6, 7));
+            CGContextSetRGBFillColor(c, 1, 1, 1, 0.9);
+            CGContextFillEllipseInRect(c, CGRectMake(21 + ex * 1.4, 37.5 + ey, 2.6, 2.6));
+            CGContextFillEllipseInRect(c, CGRectMake(35 + ex * 1.4, 37.5 + ey, 2.6, 2.6));
+        }
         // 腮红
         CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.45);
         CGContextFillEllipseInRect(c, CGRectMake(13, 50, 10, 6));
         CGContextFillEllipseInRect(c, CGRectMake(37, 50, 10, 6));
+    }
+
+    if (angry) {
+        CGFloat vx = lying ? 96 : 54;
+        CGFloat vy = lying ? 30 : 12;
+        CGFloat pulse = 0.85 + 0.15 * sinf((float)(_now * 18.0));
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c, vx, vy);
+        CGContextScaleCTM(c, pulse, pulse);
+        [[UIColor colorWithRed:0.95 green:0.30 blue:0.30 alpha:0.95] setStroke];
+        for (NSInteger k = 0; k < 4; k++) {
+            CGContextSaveGState(c);
+            CGContextRotateCTM(c, (CGFloat)(M_PI / 2.0 * k) + 0.78);
+            UIBezierPath *v = [UIBezierPath bezierPath];
+            v.lineWidth = 3.0;
+            v.lineCapStyle = kCGLineCapRound;
+            [v moveToPoint:CGPointMake(0, -7)];
+            [v addQuadCurveToPoint:CGPointMake(0, -3) controlPoint:CGPointMake(4, -4.8)];
+            [v stroke];
+            CGContextRestoreGState(c);
+        }
+        CGContextRestoreGState(c);
     }
 
     CGContextRestoreGState(c);
@@ -603,9 +660,33 @@ static NSArray *KCWindows(void);
 
     BOOL bottomMode = (_posY > _kbRect.size.height * 0.55);
     if (bottomMode) {
-        // 地面阴影
-        CGContextSetRGBFillColor(c, 0, 0, 0, 0.16);
-        CGContextFillEllipseInRect(c, CGRectMake(16, 94, 70, 8));
+        // ---- 地板 / 小广场 ----
+        UIBezierPath *floorPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(-70, 97, 240, 10) cornerRadius:5];
+        [[UIColor colorWithWhite:0.995 alpha:0.92] setFill];
+        [floorPath fill];
+        // 顶面亮线 + 底部暗边，做出一点厚度
+        UIBezierPath *topLine = [UIBezierPath bezierPath];
+        [topLine moveToPoint:CGPointMake(-66, 98)];
+        [topLine addLineToPoint:CGPointMake(166, 98)];
+        topLine.lineWidth = 1.2;
+        [[UIColor colorWithWhite:1.0 alpha:0.95] setStroke];
+        [topLine stroke];
+        UIBezierPath *botLine = [UIBezierPath bezierPath];
+        [botLine moveToPoint:CGPointMake(-66, 106)];
+        [botLine addLineToPoint:CGPointMake(166, 106)];
+        botLine.lineWidth = 1.2;
+        [[UIColor colorWithWhite:0.72 alpha:0.55] setStroke];
+        [botLine stroke];
+        // 地面上的小圆点装饰
+        CGContextSetRGBFillColor(c, 0.55, 0.55, 0.60, 0.28);
+        for (NSInteger i = -4; i <= 8; i++) {
+            CGContextFillEllipseInRect(c, CGRectMake(i * 26 + 4, 103, 2.2, 2.2));
+        }
+
+        // 猫脚下的软阴影
+        CGContextSetRGBFillColor(c, 0, 0, 0, 0.18);
+        CGContextFillEllipseInRect(c, CGRectMake(20, 95, 64, 7));
+
         [self drawKitty:c rect:r];
         CGContextRestoreGState(c);
         return;
