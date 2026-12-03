@@ -24,7 +24,7 @@ static int KCModeToken(void) {
     if (!tok) notify_register_check("com.minis.keycat.mode", &tok);
     return tok;
 }
-static NSInteger KCModeGet(void) {
+static NSInteger __attribute__((unused)) KCModeGet(void) {
     uint64_t v = 0;
     notify_get_state(KCModeToken(), &v);
     return (NSInteger)v;
