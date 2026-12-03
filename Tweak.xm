@@ -1265,7 +1265,7 @@ static void KCBuild(void) {
     gWin.hidden = YES;
 }
 
-static void KCAttach(void) {
+static void __attribute__((unused)) KCAttach(void) {
     if (!gContainer || !gView) return;
     UIView *host = nil;
     UIWindow *kw = KCKeyboardWindow(&host);
@@ -1563,6 +1563,23 @@ static void KCSetup(void) {
                     usingBlock:^(NSNotification *note) {
             @try { KCHide(); } @catch (NSException *e) { }
         }];
+
+        // 键盘扩展转发过来的点击（App 侧画广场时用）
+        static int tapTok = 0;
+        notify_register_dispatch("com.minis.keycat.tap", &tapTok, dispatch_get_main_queue(), ^(int t) {
+            @try {
+                if (!gView || !gView.plaza) return;
+                CGPoint p = KCTapGet();
+                [gView pokeLocalAt:p];
+            } @catch (NSException *e) { }
+        });
+        // 上/下 切换
+        static int modeTok = 0;
+        notify_register_dispatch("com.minis.keycat.mode", &modeTok, dispatch_get_main_queue(), ^(int t) {
+            @try {
+                if (gKB.size.height > 10) KCApplyKeyboardFrame(gKB);
+            } @catch (NSException *e) { }
+        });
     } @catch (NSException *e) { }
 }
 
