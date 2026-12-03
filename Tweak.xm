@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.12"
+#define KC_VER "0.13"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -123,6 +123,8 @@ static NSArray *KCWindows(void);
     CFTimeInterval _lookHold; // 打字视线保持到什么时候
     BOOL _swinging;
     CGFloat _walkPhase;
+    CGFloat _walkX;
+    CGFloat _walkDir;
     NSInteger _idleAction;      // 0 走 1 坐 2 跳
     CFTimeInterval _nextAction;
     CGFloat _jumpT;
@@ -255,7 +257,8 @@ static NSArray *KCWindows(void);
 }
 
 - (void)moveBottom {
-    _posY = MAX(40.0, _kbRect.size.height - 34.0);
+    // 让 catRect 里的"地面"(设计稿 y=100) 正好落在键盘底往上 6pt
+    _posY = MAX(40.0, _kbRect.size.height - 6.0 - 47.0 * _sc);
     [self clampPos];
     [self syncHandle];
     [self setNeedsDisplay];
@@ -349,9 +352,19 @@ static NSArray *KCWindows(void);
     // 硬保险：不管发生什么，最后一次按键后 2 秒一定消
     if (_angryUntil > _lastTap + 2.0) _angryUntil = _lastTap + 2.0;
 
+    BOOL bottom = (_posY > _kbRect.size.height * 0.55);
+
     // 底部四脚猫：走动 / 坐 / 跳 / 踢腿
-    if (_posY > _kbRect.size.height * 0.55) {
-        if (_idleAction == 0) _walkPhase += 0.07;
+    if (bottom) {
+        if (_idleAction == 0) {
+            _walkPhase += 0.07;
+            if (!(_now - _lastTap < 0.45)) {
+                if (_walkDir == 0) _walkDir = 1;
+                _walkX += _walkDir * 0.32;
+                if (_walkX > 24) { _walkX = 24; _walkDir = -1; }
+                if (_walkX < -24) { _walkX = -24; _walkDir = 1; }
+            }
+        }
         if (_now > _nextAction) {
             _nextAction = _now + 2.2 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 3.0;
             _idleAction = arc4random_uniform(3);
@@ -362,7 +375,7 @@ static NSArray *KCWindows(void);
             if (_jumpT >= 1.0) { _jumpT = 0; _idleAction = 0; }
         }
         for (NSInteger i = 0; i < 4; i++) {
-            if (_legKick[i] > 0) _legKick[i] = MAX(0, _legKick[i] - 0.09);
+            if (_legKick[i] > 0.001) _legKick[i] *= 0.80;
         }
     }
 
@@ -373,7 +386,7 @@ static NSArray *KCWindows(void);
             _idleLookX = ((CGFloat)(arc4random_uniform(200)) / 100.0) - 1.0;
             _idleLookY = ((CGFloat)(arc4random_uniform(200)) / 100.0) - 1.0;
             // 偶尔自己敲一下（只有很闲的时候）
-            if (arc4random_uniform(100) < 35 && !_swinging) {
+            if (!bottom && arc4random_uniform(100) < 35 && !_swinging) {
                 CGFloat top = _kbRect.origin.y + _kbRect.size.height * 0.50;
                 CGFloat bottom = _kbRect.origin.y + _kbRect.size.height * 0.82;
                 CGFloat cxm = CGRectGetMidX([self catRect]);
@@ -439,13 +452,13 @@ static NSArray *KCWindows(void);
 
 - (void)drawKitty:(CGContextRef)c rect:(CGRect)r {
     // 设计空间 100x100，地面 y=100
-    BOOL lying = (_now - _lastTap < 1.8) || _swinging;
+    BOOL lying = (_now - _lastTap < 0.40);
     CGFloat walk = sinf((float)_walkPhase);
     CGFloat bob = (_idleAction == 2) ? -8.0 * sinf((float)(_jumpT * M_PI)) : walk * 1.2;
     if (_idleAction == 2) bob += -6.0 * fabs(sinf((float)(_jumpT * M_PI)));
 
     CGContextSaveGState(c);
-    CGContextTranslateCTM(c, 0, bob);
+    CGContextTranslateCTM(c, lying ? 0 : _walkX, bob);
 
     if (lying) {
         // ---------- 躺平：四个脚轮流踢 ----------
