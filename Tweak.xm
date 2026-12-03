@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.11"
+#define KC_VER "0.12"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -122,6 +122,12 @@ static NSArray *KCWindows(void);
     CGFloat _lookTX, _lookTY; // 目标视线
     CFTimeInterval _lookHold; // 打字视线保持到什么时候
     BOOL _swinging;
+    CGFloat _walkPhase;
+    NSInteger _idleAction;      // 0 走 1 坐 2 跳
+    CFTimeInterval _nextAction;
+    CGFloat _jumpT;
+    CGFloat _legKick[4];        // 四条腿伸出程度 0..1
+    NSInteger _kickLeg;
     CFTimeInterval _lastTick;
     CFTimeInterval _angryUntil;
     NSMutableArray<NSNumber *> *_taps;
@@ -190,6 +196,15 @@ static NSArray *KCWindows(void);
 
     _tipFrom = (_tip.x > 0) ? _tip : CGPointMake(cx, CGRectGetMaxY(cr));
     _tipTo = p;
+
+    if (_posY > _kbRect.size.height * 0.55) {
+        CGFloat rel = (p.x - cr.origin.x) / MAX(1.0, cr.size.width);
+        NSInteger idx = (NSInteger)floor(rel * 4.0);
+        idx = MAX(0, MIN(3, idx));
+        _legKick[idx] = 1.0;
+        _idleAction = 0;
+        _walkPhase = 0;
+    }
     _swingStart = _now;
     _swinging = YES;
     _swingManual = YES;
@@ -277,6 +292,7 @@ static NSArray *KCWindows(void);
 }
 
 - (void)splashAt:(CGPoint)p {
+    if (_posY > _kbRect.size.height * 0.55) return;   // 底部躺平模式：不溅墨点
     NSInteger n = 3 + arc4random_uniform(3);
     for (NSInteger i = 0; i < n; i++) {
         KCInk *k = [KCInk new];
@@ -332,6 +348,23 @@ static NSArray *KCWindows(void);
     if (_taps.count >= 6) _angryUntil = _now + 1.5;
     // 硬保险：不管发生什么，最后一次按键后 2 秒一定消
     if (_angryUntil > _lastTap + 2.0) _angryUntil = _lastTap + 2.0;
+
+    // 底部四脚猫：走动 / 坐 / 跳 / 踢腿
+    if (_posY > _kbRect.size.height * 0.55) {
+        if (_idleAction == 0) _walkPhase += 0.07;
+        if (_now > _nextAction) {
+            _nextAction = _now + 2.2 + (CGFloat)(arc4random_uniform(100)) / 100.0 * 3.0;
+            _idleAction = arc4random_uniform(3);
+            _jumpT = 0;
+        }
+        if (_idleAction == 2) {
+            _jumpT += 0.05;
+            if (_jumpT >= 1.0) { _jumpT = 0; _idleAction = 0; }
+        }
+        for (NSInteger i = 0; i < 4; i++) {
+            if (_legKick[i] > 0) _legKick[i] = MAX(0, _legKick[i] - 0.09);
+        }
+    }
 
     // 视线：打字时盯住按键，闲置时东张西望
     if (_now > _lookHold) {
@@ -404,6 +437,146 @@ static NSArray *KCWindows(void);
     return p;
 }
 
+- (void)drawKitty:(CGContextRef)c rect:(CGRect)r {
+    // 设计空间 100x100，地面 y=100
+    BOOL lying = (_now - _lastTap < 1.8) || _swinging;
+    CGFloat walk = sinf((float)_walkPhase);
+    CGFloat bob = (_idleAction == 2) ? -8.0 * sinf((float)(_jumpT * M_PI)) : walk * 1.2;
+    if (_idleAction == 2) bob += -6.0 * fabs(sinf((float)(_jumpT * M_PI)));
+
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, 0, bob);
+
+    if (lying) {
+        // ---------- 躺平：四个脚轮流踢 ----------
+        // 尾巴
+        UIBezierPath *tail = [UIBezierPath bezierPath];
+        [tail moveToPoint:CGPointMake(16, 82)];
+        [tail addQuadCurveToPoint:CGPointMake(2, 66) controlPoint:CGPointMake(4, 84)];
+        tail.lineWidth = 7.0;
+        tail.lineCapStyle = kCGLineCapRound;
+        [[UIColor colorWithWhite:0.12 alpha:1] setStroke];
+        [tail stroke];
+
+        // 身体
+        [[UIColor colorWithWhite:0.10 alpha:1] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(10, 66, 76, 26) cornerRadius:13] fill];
+
+        // 四条腿（踢的时候伸长到按键）
+        for (NSInteger i = 0; i < 4; i++) {
+            CGFloat hx = 24 + i * 15.0;
+            CGPoint hip = CGPointMake(hx, 70);
+            CGPoint tip = CGPointMake(hx + (i - 1.5) * 2.0, 56);
+            CGFloat k = _legKick[i];
+            if (k > 0.01 && _tip.x > 0) {
+                CGPoint tgt = CGPointMake((_tip.x - r.origin.x) / (r.size.width / 100.0),
+                                          (_tip.y - r.origin.y) / (r.size.width / 100.0));
+                tip = CGPointMake(hip.x + (tgt.x - hip.x) * k, hip.y + (tgt.y - hip.y) * k);
+            }
+            UIBezierPath *leg = [UIBezierPath bezierPath];
+            [leg moveToPoint:hip];
+            [leg addQuadCurveToPoint:tip controlPoint:CGPointMake((hip.x + tip.x) / 2 + 2, (hip.y + tip.y) / 2)];
+            leg.lineWidth = 7.5;
+            leg.lineCapStyle = kCGLineCapRound;
+            [[UIColor colorWithWhite:0.10 alpha:1] setStroke];
+            [leg stroke];
+            [[UIColor colorWithWhite:0.10 alpha:1] setFill];
+            [[UIBezierPath bezierPathWithArcCenter:tip radius:5.0 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
+        }
+
+        // 头（右侧）
+        UIBezierPath *head = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(54, 40, 40, 38)];
+        [[UIColor colorWithWhite:0.10 alpha:1] setFill];
+        [head fill];
+        UIBezierPath *eL = [UIBezierPath bezierPath];
+        [eL moveToPoint:CGPointMake(60, 52)];
+        [eL addLineToPoint:CGPointMake(64, 36)];
+        [eL addLineToPoint:CGPointMake(74, 48)];
+        [eL closePath];
+        [eL fill];
+        UIBezierPath *eR = [UIBezierPath bezierPath];
+        [eR moveToPoint:CGPointMake(88, 52)];
+        [eR addLineToPoint:CGPointMake(84, 36)];
+        [eR addLineToPoint:CGPointMake(74, 48)];
+        [eR closePath];
+        [eR fill];
+
+        // 眼睛（往上看键）
+        CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+        CGContextFillEllipseInRect(c, CGRectMake(60, 50, 12, 14));
+        CGContextFillEllipseInRect(c, CGRectMake(76, 50, 12, 14));
+        CGContextSetRGBFillColor(c, 0.06, 0.06, 0.06, 1);
+        CGContextFillEllipseInRect(c, CGRectMake(62, 48, 6, 7));
+        CGContextFillEllipseInRect(c, CGRectMake(78, 48, 6, 7));
+        CGContextSetRGBFillColor(c, 1, 1, 1, 0.9);
+        CGContextFillEllipseInRect(c, CGRectMake(63, 46.5, 2.6, 2.6));
+        CGContextFillEllipseInRect(c, CGRectMake(79, 46.5, 2.6, 2.6));
+        // 腮红
+        CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.45);
+        CGContextFillEllipseInRect(c, CGRectMake(56, 62, 10, 6));
+        CGContextFillEllipseInRect(c, CGRectMake(82, 62, 10, 6));
+    } else {
+        // ---------- 站立：走动 / 坐 / 跳 ----------
+        CGFloat legSwing = walk * 3.0;
+        // 尾巴
+        UIBezierPath *tail = [UIBezierPath bezierPath];
+        [tail moveToPoint:CGPointMake(76, 62)];
+        [tail addQuadCurveToPoint:CGPointMake(92, 44) controlPoint:CGPointMake(94, 66)];
+        tail.lineWidth = 7.0;
+        tail.lineCapStyle = kCGLineCapRound;
+        [[UIColor colorWithWhite:0.12 alpha:1] setStroke];
+        [tail stroke];
+
+        // 四条腿
+        [[UIColor colorWithWhite:0.10 alpha:1] setFill];
+        CGFloat lx[4] = { 34, 46, 58, 70 };
+        for (NSInteger i = 0; i < 4; i++) {
+            CGFloat off = ((i % 2) ? legSwing : -legSwing);
+            CGRect legRect = CGRectMake(lx[i] - 4, 76, 8, 22 + off);
+            [[UIBezierPath bezierPathWithRoundedRect:legRect cornerRadius:4] fill];
+            CGContextFillEllipseInRect(c, CGRectMake(lx[i] - 6, 94 + off, 13, 7));
+        }
+
+        // 身体
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(26, 48, 54, 34) cornerRadius:17] fill];
+
+        // 头（左侧）
+        UIBezierPath *head = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(8, 24, 42, 40)];
+        [head fill];
+        UIBezierPath *eL = [UIBezierPath bezierPath];
+        [eL moveToPoint:CGPointMake(14, 34)];
+        [eL addLineToPoint:CGPointMake(19, 16)];
+        [eL addLineToPoint:CGPointMake(32, 30)];
+        [eL closePath];
+        [eL fill];
+        UIBezierPath *eR = [UIBezierPath bezierPath];
+        [eR moveToPoint:CGPointMake(46, 34)];
+        [eR addLineToPoint:CGPointMake(41, 16)];
+        [eR addLineToPoint:CGPointMake(30, 30)];
+        [eR closePath];
+        [eR fill];
+
+        // 眼睛（跟着视线）
+        CGFloat ex = _look * 4.0;
+        CGFloat ey = _lookY * 3.0;
+        CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+        CGContextFillEllipseInRect(c, CGRectMake(17 + ex, 36 + ey, 13, 15));
+        CGContextFillEllipseInRect(c, CGRectMake(31 + ex, 36 + ey, 13, 15));
+        CGContextSetRGBFillColor(c, 0.06, 0.06, 0.06, 1);
+        CGContextFillEllipseInRect(c, CGRectMake(20 + ex * 1.4, 39 + ey * 1.3, 6, 7));
+        CGContextFillEllipseInRect(c, CGRectMake(34 + ex * 1.4, 39 + ey * 1.3, 6, 7));
+        CGContextSetRGBFillColor(c, 1, 1, 1, 0.9);
+        CGContextFillEllipseInRect(c, CGRectMake(21 + ex * 1.4, 37.5 + ey, 2.6, 2.6));
+        CGContextFillEllipseInRect(c, CGRectMake(35 + ex * 1.4, 37.5 + ey, 2.6, 2.6));
+        // 腮红
+        CGContextSetRGBFillColor(c, 0.98, 0.55, 0.60, 0.45);
+        CGContextFillEllipseInRect(c, CGRectMake(13, 50, 10, 6));
+        CGContextFillEllipseInRect(c, CGRectMake(37, 50, 10, 6));
+    }
+
+    CGContextRestoreGState(c);
+}
+
 - (void)drawCat:(CGContextRef)c rect:(CGRect)r {
     CGFloat bounce = 1.0 + _bounce * 0.05;
     CGContextSaveGState(c);
@@ -414,6 +587,16 @@ static NSArray *KCWindows(void);
     CGFloat u = r.size.width / 100.0;
     CGContextTranslateCTM(c, r.origin.x, r.origin.y);
     CGContextScaleCTM(c, u, u);
+
+    BOOL bottomMode = (_posY > _kbRect.size.height * 0.55);
+    if (bottomMode) {
+        // 地面阴影
+        CGContextSetRGBFillColor(c, 0, 0, 0, 0.16);
+        CGContextFillEllipseInRect(c, CGRectMake(16, 94, 70, 8));
+        [self drawKitty:c rect:r];
+        CGContextRestoreGState(c);
+        return;
+    }
 
     BOOL angry = (_now < _angryUntil) && (_now - _lastTap < 2.0) && (_now - _lastTick < 0.6);
     CGFloat look = _look;
