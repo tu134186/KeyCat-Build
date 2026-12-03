@@ -636,7 +636,6 @@ static NSArray *KCWindows(void);
     }
 
     // ---- 身下的软阴影 + 地面（让猫有"坐在某处"的感觉）----
-    CGRect crNow = [self catRect];
     CGContextSetRGBFillColor(c, 0, 0, 0, 0.16);
     CGContextFillEllipseInRect(c, CGRectMake(10, 92, 80, 12));
     // 地面：一条很淡的横线，只在猫附近
