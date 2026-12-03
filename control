@@ -1,6 +1,6 @@
 Package: com.minis.keycat
 Name: KeyCat 键盘猫
-Version: 0.18
+Version: 0.19
 Architecture: iphoneos-arm64
 Description: 键盘上方叠一只会自动敲键、溅黄色墨点的小黑猫，不拦截触摸也不读输入内容。
 Maintainer: Minis
