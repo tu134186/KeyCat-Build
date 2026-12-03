@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.18"
+#define KC_VER "0.19"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -1306,15 +1306,17 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     gKB = kbScreen;
     gView.kbRect = kbScreen;
 
-    CGFloat gap = UIScreen.mainScreen.bounds.size.height - CGRectGetMaxY(kbScreen);
-    BOOL plaza = (gap >= 16.0) && (KCModeGet() != 1);
+    // 永远画在"屏幕最底部"那条：有空白就能看见，没有空白会被键盘自然盖住（无害）
+    CGFloat screenH = UIScreen.mainScreen.bounds.size.height;
+    BOOL plaza = (KCModeGet() != 1);
     gView.plaza = plaza;
     if (plaza) {
-        gWin.frame = CGRectMake(0, CGRectGetMaxY(kbScreen), UIScreen.mainScreen.bounds.size.width, gap);
+        CGFloat bandH = MIN(180.0, MAX(120.0, screenH - CGRectGetMaxY(kbScreen) + 100.0));
+        gWin.frame = CGRectMake(0, screenH - bandH, UIScreen.mainScreen.bounds.size.width, bandH);
         gView.frame = gWin.bounds;
         gView.kbRect = CGRectMake(0, 0, gWin.bounds.size.width, 1);
-        if (gView.bounds.size.width > 10 && gView.bounds.size.width < 100) { /* keep */ }
     } else {
+        gWin.frame = UIScreen.mainScreen.bounds;
         gView.frame = gWin.bounds;
     }
     if (plaza) {
