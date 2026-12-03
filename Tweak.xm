@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.9"
+#define KC_VER "0.9.1"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -93,6 +93,7 @@ static NSArray *KCWindows(void);
 - (void)resetPos;
 - (void)setCatSize:(CGFloat)s;
 - (void)setCatEnabled:(BOOL)e;
+- (BOOL)catHidden;
 @end
 
 @implementation KeyCatView {
@@ -220,6 +221,8 @@ static NSArray *KCWindows(void);
     _userHidden = !e;
     [self setNeedsDisplay];
 }
+
+- (BOOL)catHidden { return _userHidden; }
 
 - (void)resetPos {
     _posXFrac = 0.185;
@@ -904,7 +907,8 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
         self.backgroundColor = [UIColor colorWithWhite:0.10 alpha:0.97];
         self.layer.cornerRadius = 16;
         self.layer.masksToBounds = YES;
-        NSArray *titles = @[ @"小", @"中", @"大", @"复位", @"关闭" ];
+        BOOL hidden = self.cat ? [self.cat catHidden] : NO;
+        NSArray *titles = @[ @"小", @"中", @"大", @"复位", hidden ? @"开启" : @"关闭" ];
         CGFloat w = frame.size.width / 5.0;
         for (NSInteger i = 0; i < 5; i++) {
             UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -930,7 +934,7 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     else if (b.tag == 1) [self.cat setCatSize:0.62];
     else if (b.tag == 2) [self.cat setCatSize:0.85];
     else if (b.tag == 3) [self.cat resetPos];
-    else [self.cat setCatEnabled:NO];
+    else [self.cat setCatEnabled:[self.cat catHidden]];
     [self dismiss];
 }
 
