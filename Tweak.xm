@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.14"
+#define KC_VER "0.15"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -80,7 +80,8 @@ static NSArray *KCWindows(void);
 @interface KeyCatView : UIView
 @property (nonatomic) CGRect kbRect;
 @property (nonatomic, weak) UIView *handle;
-@property (nonatomic) BOOL autoKB;   // 挂在键盘扩展里时，键盘范围 = 自己的 bounds
+@property (nonatomic) BOOL autoKB;
+@property (nonatomic, weak) UIView *refKB;   // 挂在键盘扩展里时，键盘范围 = 自己的 bounds
 - (void)startAnim;
 - (void)stopAnim;
 - (CGRect)catRect;
@@ -130,6 +131,7 @@ static NSArray *KCWindows(void);
     CGFloat _jumpT;
     CGFloat _legKick[4];        // 四条腿伸出程度 0..1
     NSInteger _kickLeg;
+    CFTimeInterval _furyNext;
     CFTimeInterval _lastTick;
     CFTimeInterval _angryUntil;
     NSMutableArray<NSNumber *> *_taps;
@@ -137,6 +139,7 @@ static NSArray *KCWindows(void);
     CFTimeInterval _nextIdle;
     CFTimeInterval _lastTap;
     BOOL _userHidden;
+    BOOL _bottomMode;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -186,8 +189,8 @@ static NSArray *KCWindows(void);
 - (void)pokeAt:(CGPoint)p {
     if (!_running || p.y < _kbRect.origin.y) return;
     [_taps addObject:@(_now)];
-    while (_taps.count && _now - [_taps.firstObject doubleValue] > 1.5) [_taps removeObjectAtIndex:0];
-    if (_taps.count >= 6) _angryUntil = _now + 1.5;
+    while (_taps.count && _now - [_taps.firstObject doubleValue] > 1.2) [_taps removeObjectAtIndex:0];
+    if (_taps.count >= 7) _angryUntil = _now + 1.5;
     _lastTap = _now;
 
     CGRect cr = [self catRect];
@@ -199,7 +202,7 @@ static NSArray *KCWindows(void);
     _tipFrom = (_tip.x > 0) ? _tip : CGPointMake(cx, CGRectGetMaxY(cr));
     _tipTo = p;
 
-    if (_posY > _kbRect.size.height * 0.55) {
+    if (_bottomMode) {
         CGFloat rel = (p.x - cr.origin.x) / MAX(1.0, cr.size.width);
         NSInteger idx = (NSInteger)floor(rel * 4.0);
         idx = MAX(0, MIN(3, idx));
@@ -225,7 +228,14 @@ static NSArray *KCWindows(void);
     CGFloat w = 100.0 * _sc;
     CGFloat h = 100.0 * _sc;
     CGFloat u = w / 100.0;
-    CGFloat cx = _kbRect.origin.x + _kbRect.size.width * _posXFrac;
+    CGSize bs = self.bounds.size;
+    CGFloat baseW = bs.width > 50 ? bs.width : UIScreen.mainScreen.bounds.size.width;
+    CGFloat cx = baseW * _posXFrac;
+    if (_bottomMode) {
+        // 贴在整个窗口的最底部（键盘下方那块空地）
+        CGFloat ground = (bs.height > 100 ? bs.height : UIScreen.mainScreen.bounds.size.height) - 8.0;
+        return CGRectMake(cx - w * 0.5, ground - 100.0 * u, w, h);
+    }
     return CGRectMake(cx - w * 0.5, _kbRect.origin.y + _posY - 53.0 * u, w, h);
 }
 
@@ -250,6 +260,7 @@ static NSArray *KCWindows(void);
 - (BOOL)catHidden { return _userHidden; }
 
 - (void)moveTop {
+    _bottomMode = NO;
     _posY = 62.0;
     [self clampPos];
     [self syncHandle];
@@ -257,8 +268,9 @@ static NSArray *KCWindows(void);
 }
 
 - (void)moveBottom {
-    // 让 catRect 里的"地面"(设计稿 y=100) 正好落在键盘底往上 6pt
-    _posY = MAX(40.0, _kbRect.size.height - 6.0 - 47.0 * _sc);
+    _bottomMode = YES;
+    _sc = MIN(_sc, 0.46);
+    _posY = MAX(40.0, _kbRect.origin.y + _kbRect.size.height - 40.0);
     [self clampPos];
     [self syncHandle];
     [self setNeedsDisplay];
@@ -295,7 +307,7 @@ static NSArray *KCWindows(void);
 }
 
 - (void)splashAt:(CGPoint)p {
-    if (_posY > _kbRect.size.height * 0.55) return;   // 底部躺平模式：不溅墨点
+    if (_bottomMode) return;   // 底部躺平模式：不溅墨点
     NSInteger n = 3 + arc4random_uniform(3);
     for (NSInteger i = 0; i < n; i++) {
         KCInk *k = [KCInk new];
@@ -347,12 +359,12 @@ static NSArray *KCWindows(void);
     }
 
     // 打字节奏 → 发火（1.5 秒内 6 下；停手后 1.5 秒自动消）
-    while (_taps.count && _now - [_taps.firstObject doubleValue] > 1.5) [_taps removeObjectAtIndex:0];
-    if (_taps.count >= 6) _angryUntil = _now + 1.5;
+    while (_taps.count && _now - [_taps.firstObject doubleValue] > 1.2) [_taps removeObjectAtIndex:0];
+    if (_taps.count >= 7) _angryUntil = _now + 1.5;
     // 硬保险：不管发生什么，最后一次按键后 2 秒一定消
     if (_angryUntil > _lastTap + 2.0) _angryUntil = _lastTap + 2.0;
 
-    BOOL bottom = (_posY > _kbRect.size.height * 0.55);
+    BOOL bottom = _bottomMode;
 
     // 底部四脚猫：走动 / 坐 / 跳 / 踢腿
     if (bottom) {
@@ -377,7 +389,13 @@ static NSArray *KCWindows(void);
         BOOL fury = (_now < _angryUntil) && (_now - _lastTap < 2.0);
         for (NSInteger i = 0; i < 4; i++) {
             if (_legKick[i] > 0.001) _legKick[i] *= 0.80;
-            if (fury) _legKick[i] = MAX(_legKick[i], 0.95);   // 发火时四条腿一起乱蹬
+        }
+        if (fury) {
+            if (_now > _furyNext) {
+                _furyNext = _now + 0.10;
+                NSInteger idx = arc4random_uniform(4);
+                _legKick[idx] = 1.0;
+            }
         }
     }
 
@@ -658,7 +676,7 @@ static NSArray *KCWindows(void);
     CGContextTranslateCTM(c, r.origin.x, r.origin.y);
     CGContextScaleCTM(c, u, u);
 
-    BOOL bottomMode = (_posY > _kbRect.size.height * 0.55);
+    BOOL bottomMode = _bottomMode;
     if (bottomMode) {
         // ---- 地板 / 小广场 ----
         UIBezierPath *floorPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(-70, 97, 240, 10) cornerRadius:5];
@@ -1355,6 +1373,7 @@ static void KCSetupInExtension(UIViewController *vc) {
     @try {
         UIView *host = vc.view;
         if (!host) return;
+        UIView *attach = host.window ? (UIView *)host.window : host;
         if (!KCEnabled()) { if (gContainer) gContainer.hidden = YES; return; }
         if (gContainer) gContainer.hidden = NO;
         if (!gView) {
@@ -1377,11 +1396,14 @@ static void KCSetupInExtension(UIViewController *vc) {
             gHandle = h;
         }
         host.clipsToBounds = NO;
-        if (gContainer.superview != host) [host addSubview:gContainer];
-        [host bringSubviewToFront:gContainer];
-        gContainer.frame = host.bounds;
-        gView.kbRect = host.bounds;
-        gHostName = @"keyboard-extension";
+        attach.clipsToBounds = NO;
+        if (gContainer.superview != attach) [attach addSubview:gContainer];
+        [attach bringSubviewToFront:gContainer];
+        gContainer.frame = attach.bounds;
+        gView.refKB = host;
+        gView.kbRect = [host convertRect:host.bounds toView:gContainer];
+        gView.autoKB = NO;
+        gHostName = [NSString stringWithFormat:@"ext:%@", NSStringFromClass([attach class])];
         gAttached = YES;
         KCInstallTapWatcher(host);
         [gView startAnim];
