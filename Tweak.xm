@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.10"
+#define KC_VER "0.11"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -240,7 +240,7 @@ static NSArray *KCWindows(void);
 }
 
 - (void)moveBottom {
-    _posY = MAX(40.0, _kbRect.size.height - 58.0);
+    _posY = MAX(40.0, _kbRect.size.height - 34.0);
     [self clampPos];
     [self syncHandle];
     [self setNeedsDisplay];
@@ -329,7 +329,9 @@ static NSArray *KCWindows(void);
 
     // 打字节奏 → 发火（1.5 秒内 6 下；停手后 1.5 秒自动消）
     while (_taps.count && _now - [_taps.firstObject doubleValue] > 1.5) [_taps removeObjectAtIndex:0];
-    if (_taps.count >= 6 && _now >= _angryUntil) _angryUntil = _now + 1.5;
+    if (_taps.count >= 6) _angryUntil = _now + 1.5;
+    // 硬保险：不管发生什么，最后一次按键后 2 秒一定消
+    if (_angryUntil > _lastTap + 2.0) _angryUntil = _lastTap + 2.0;
 
     // 视线：打字时盯住按键，闲置时东张西望
     if (_now > _lookHold) {
@@ -413,7 +415,7 @@ static NSArray *KCWindows(void);
     CGContextTranslateCTM(c, r.origin.x, r.origin.y);
     CGContextScaleCTM(c, u, u);
 
-    BOOL angry = (_now < _angryUntil) && (_now - _lastTick < 0.6);
+    BOOL angry = (_now < _angryUntil) && (_now - _lastTap < 2.0) && (_now - _lastTick < 0.6);
     CGFloat look = _look;
     CGFloat lookY = _lookY;
     BOOL armsUp = (_posY > _kbRect.size.height * 0.55);
@@ -449,6 +451,14 @@ static NSArray *KCWindows(void);
             [[UIBezierPath bezierPathWithArcCenter:toe radius:2.2 startAngle:0 endAngle:M_PI * 2 clockwise:YES] fill];
         }
     }
+
+    // ---- 身下的软阴影 + 地面（让猫有"坐在某处"的感觉）----
+    CGRect crNow = [self catRect];
+    CGContextSetRGBFillColor(c, 0, 0, 0, 0.16);
+    CGContextFillEllipseInRect(c, CGRectMake(10, 92, 80, 12));
+    // 地面：一条很淡的横线，只在猫附近
+    CGContextSetRGBFillColor(c, 0, 0, 0, 0.07);
+    CGContextFillRect(c, CGRectMake(-40, 101, 180, 1.6));
 
     // ---- 头：按视线轻微转动（转向时略微压扁，像真的在转）----
     CGContextSaveGState(c);
