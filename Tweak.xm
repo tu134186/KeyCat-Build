@@ -10,12 +10,44 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.15"
+#define KC_VER "0.16"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
 static UIView *gHud = nil;
 static BOOL gAttached = NO;
+
+#pragma mark - 跨进程通道（键盘扩展 ↔ App）
+
+static int KCModeToken(void) {
+    static int tok = 0;
+    if (!tok) notify_register_check("com.minis.keycat.mode", &tok);
+    return tok;
+}
+static NSInteger KCModeGet(void) {
+    uint64_t v = 0;
+    notify_get_state(KCModeToken(), &v);
+    return (NSInteger)v;
+}
+static void KCModeSet(NSInteger m) {
+    notify_set_state(KCModeToken(), (uint64_t)m);
+    notify_post("com.minis.keycat.mode");
+}
+static void KCTapPost(CGPoint p) {
+    static int tok = 0;
+    if (!tok) notify_register_check("com.minis.keycat.tap", &tok);
+    uint64_t v = ((uint64_t)((uint32_t)(p.x * 2.0)) << 32) | (uint64_t)((uint32_t)(p.y * 2.0));
+    notify_set_state(tok, v);
+    notify_post("com.minis.keycat.tap");
+}
+static CGPoint KCTapGet(void) {
+    static int tok = 0;
+    if (!tok) notify_register_check("com.minis.keycat.tap", &tok);
+    uint64_t v = 0;
+    notify_get_state(tok, &v);
+    return CGPointMake((CGFloat)(uint32_t)(v >> 32) / 2.0, (CGFloat)(uint32_t)(v & 0xffffffff) / 2.0);
+}
+
 @class KeyCatView;
 
 static CGRect gKB = CGRectZero;
@@ -81,6 +113,7 @@ static NSArray *KCWindows(void);
 @property (nonatomic) CGRect kbRect;
 @property (nonatomic, weak) UIView *handle;
 @property (nonatomic) BOOL autoKB;
+@property (nonatomic) BOOL plaza;
 @property (nonatomic, weak) UIView *refKB;   // 挂在键盘扩展里时，键盘范围 = 自己的 bounds
 - (void)startAnim;
 - (void)stopAnim;
@@ -89,6 +122,7 @@ static NSArray *KCWindows(void);
 - (void)toggleSize;
 - (void)syncHandle;
 - (void)pokeAt:(CGPoint)p;
+- (void)pokeLocalAt:(CGPoint)p;
 - (void)reloadPrefs;
 - (void)clampPos;
 - (void)resetPos;
@@ -140,6 +174,7 @@ static NSArray *KCWindows(void);
     CFTimeInterval _lastTap;
     BOOL _userHidden;
     BOOL _bottomMode;
+    BOOL _plaza;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -187,7 +222,13 @@ static NSArray *KCWindows(void);
 }
 
 - (void)pokeAt:(CGPoint)p {
-    if (!_running || p.y < _kbRect.origin.y) return;
+    if (self.refKB) KCTapPost(p);     // 键盘扩展里：把点击转发给 App 侧
+    [self pokeLocalAt:p];
+}
+
+- (void)pokeLocalAt:(CGPoint)p {
+    if (!_running) return;
+    if (p.y <= 0) return;
     [_taps addObject:@(_now)];
     while (_taps.count && _now - [_taps.firstObject doubleValue] > 1.2) [_taps removeObjectAtIndex:0];
     if (_taps.count >= 7) _angryUntil = _now + 1.5;
@@ -231,9 +272,9 @@ static NSArray *KCWindows(void);
     CGSize bs = self.bounds.size;
     CGFloat baseW = bs.width > 50 ? bs.width : UIScreen.mainScreen.bounds.size.width;
     CGFloat cx = baseW * _posXFrac;
-    if (_bottomMode) {
+    if (_bottomMode || _plaza) {
         // 贴在整个窗口的最底部（键盘下方那块空地）
-        CGFloat ground = (bs.height > 100 ? bs.height : UIScreen.mainScreen.bounds.size.height) - 8.0;
+        CGFloat ground = (bs.height > 100 ? bs.height : UIScreen.mainScreen.bounds.size.height) - 6.0;
         return CGRectMake(cx - w * 0.5, ground - 100.0 * u, w, h);
     }
     return CGRectMake(cx - w * 0.5, _kbRect.origin.y + _posY - 53.0 * u, w, h);
@@ -973,13 +1014,37 @@ static NSArray *KCWindows(void);
     CGContextSetShouldAntialias(c, true);
     CGContextClearRect(c, rect);
 
-    if (_kbRect.size.height < 60) return;
     if (_userHidden) {
-        CGContextSetRGBFillColor(c, 0.35, 0.35, 0.35, 0.55);
-        CGRect cr2 = [self catRect];
-        CGContextFillEllipseInRect(c, CGRectMake(CGRectGetMidX(cr2) - 5, CGRectGetMidY(cr2) - 5, 10, 10));
+        CGRect cr0 = [self catRect];
+        CGContextSetRGBFillColor(c, 0.30, 0.30, 0.30, 0.75);
+        CGContextFillEllipseInRect(c, CGRectMake(CGRectGetMidX(cr0) - 7, CGRectGetMaxY(cr0) - 14, 14, 14));
         return;
     }
+
+    if (_plaza) {
+        CGRect cr = [self catRect];
+        // 广场
+        CGFloat gy = CGRectGetMaxY(cr) + 2.0;
+        CGFloat pw = self.bounds.size.width;
+        UIBezierPath *floorPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(10, gy - 2, pw - 20, 12) cornerRadius:6];
+        [[UIColor colorWithWhite:0.99 alpha:0.95] setFill];
+        [floorPath fill];
+        UIBezierPath *topLine = [UIBezierPath bezierPath];
+        [topLine moveToPoint:CGPointMake(16, gy - 1)];
+        [topLine addLineToPoint:CGPointMake(pw - 16, gy - 1)];
+        topLine.lineWidth = 1.0;
+        [[UIColor colorWithWhite:1.0 alpha:0.95] setStroke];
+        [topLine stroke];
+        CGContextSetRGBFillColor(c, 0, 0, 0, 0.16);
+        CGContextFillEllipseInRect(c, CGRectMake(CGRectGetMidX(cr) - 30 * _sc / 0.46, gy - 4, 60 * _sc / 0.46, 7));
+        [self drawKitty:c rect:cr];
+        return;
+    }
+
+    if (!_bottomMode && KCModeGet() == 1) return;   // 底部模式由 App 侧画
+
+    if (_kbRect.size.height < 60) return;
+
 
     // 键盘区域里先洒墨点
     CGContextSaveGState(c);
@@ -1239,13 +1304,20 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     }
     gKB = kbScreen;
     gView.kbRect = kbScreen;
-    [gView clampPos];
-    KCAttach();
-    gView.frame = gView.superview ? gView.superview.bounds : gWin.bounds;
-    [gView startAnim];
-    [gView syncHandle];
-    [gView setNeedsDisplay];
-    gWin.hidden = NO;
+
+    CGFloat gap = UIScreen.mainScreen.bounds.size.height - CGRectGetMaxY(kbScreen);
+    BOOL plaza = (KCModeGet() == 1) && (gap >= 16.0);
+    gView.plaza = plaza;
+    gView.frame = gWin.bounds;
+    if (plaza) {
+        [gView startAnim];
+        [gView syncHandle];
+        [gView setNeedsDisplay];
+        gWin.hidden = NO;
+    } else {
+        [gView stopAnim];
+        gWin.hidden = YES;
+    }
     [gHud setNeedsDisplay];
 }
 
@@ -1288,8 +1360,8 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     if (b.tag == 0) [self.cat setCatSize:0.48];
     else if (b.tag == 1) [self.cat setCatSize:0.62];
     else if (b.tag == 2) [self.cat setCatSize:0.85];
-    else if (b.tag == 3) [self.cat moveTop];
-    else if (b.tag == 4) [self.cat moveBottom];
+    else if (b.tag == 3) { KCModeSet(0); [self.cat moveTop]; }
+    else if (b.tag == 4) { KCModeSet(1); [self.cat moveBottom]; }
     else if (b.tag == 5) [self.cat resetPos];
     else [self.cat setCatEnabled:[self.cat catHidden]];
     [self dismiss];
@@ -1332,6 +1404,7 @@ static void KCShowMenu(UIView *host, CGRect catRect, KeyCatView *cat) {
 @interface KCTapProxy : NSObject
 + (instancetype)shared;
 - (void)onTap:(UITapGestureRecognizer *)g;
+- (void)onHold:(UILongPressGestureRecognizer *)g;
 @end
 
 @implementation KCTapProxy
@@ -1340,6 +1413,12 @@ static void KCShowMenu(UIView *host, CGRect catRect, KeyCatView *cat) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ obj = [[KCTapProxy alloc] init]; });
     return obj;
+}
+- (void)onHold:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    if (!gView) return;
+    if (gMenu) { KCHideMenu(); return; }
+    KCShowMenu(gView.superview, [gView catRect], gView);
 }
 - (void)onTap:(UITapGestureRecognizer *)g {
     if (!gView) return;
@@ -1359,6 +1438,18 @@ static void KCInstallTapWatcher(UIView *host) {
     t.delaysTouchesEnded = NO;
     t.name = @"keycat";
     [host addGestureRecognizer:t];
+
+    BOOL hasHold = NO;
+    for (UIGestureRecognizer *g2 in host.gestureRecognizers) {
+        if ([g2 isKindOfClass:[UILongPressGestureRecognizer class]] && g2.name && [g2.name isEqualToString:@"keycatHold"]) hasHold = YES;
+    }
+    if (!hasHold) {
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:[KCTapProxy shared] action:@selector(onHold:)];
+        hold.minimumPressDuration = 0.9;
+        hold.cancelsTouchesInView = NO;
+        hold.name = @"keycatHold";
+        [host addGestureRecognizer:hold];
+    }
 }
 
 #pragma mark - 键盘扩展模式（关键）
