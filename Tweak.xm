@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.16"
+#define KC_VER "0.17"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -187,6 +187,7 @@ static NSArray *KCWindows(void);
         _nextIdle = _now + 2.0;
         _expr = 0;
         _sc = 0.62;
+        _bottomMode = YES;
         _posXFrac = 0.185;
         _posY = 130.0;
         _now = CACurrentMediaTime();
@@ -1041,7 +1042,7 @@ static NSArray *KCWindows(void);
         return;
     }
 
-    if (!_bottomMode && KCModeGet() == 1) return;   // 底部模式由 App 侧画
+    if (_bottomMode && self.refKB) return;   // 键盘扩展里不画底部，交给 App
 
     if (_kbRect.size.height < 60) return;
 
@@ -1306,9 +1307,16 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     gView.kbRect = kbScreen;
 
     CGFloat gap = UIScreen.mainScreen.bounds.size.height - CGRectGetMaxY(kbScreen);
-    BOOL plaza = (KCModeGet() == 1) && (gap >= 16.0);
+    BOOL plaza = (gap >= 16.0) && (KCModeGet() != 1);
     gView.plaza = plaza;
-    gView.frame = gWin.bounds;
+    if (plaza) {
+        gWin.frame = CGRectMake(0, CGRectGetMaxY(kbScreen), UIScreen.mainScreen.bounds.size.width, gap);
+        gView.frame = gWin.bounds;
+        gView.kbRect = CGRectMake(0, 0, gWin.bounds.size.width, 1);
+        if (gView.bounds.size.width > 10 && gView.bounds.size.width < 100) { /* keep */ }
+    } else {
+        gView.frame = gWin.bounds;
+    }
     if (plaza) {
         [gView startAnim];
         [gView syncHandle];
@@ -1360,8 +1368,8 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
     if (b.tag == 0) [self.cat setCatSize:0.48];
     else if (b.tag == 1) [self.cat setCatSize:0.62];
     else if (b.tag == 2) [self.cat setCatSize:0.85];
-    else if (b.tag == 3) { KCModeSet(0); [self.cat moveTop]; }
-    else if (b.tag == 4) { KCModeSet(1); [self.cat moveBottom]; }
+    else if (b.tag == 3) { KCModeSet(1); [self.cat moveTop]; }
+    else if (b.tag == 4) { KCModeSet(0); [self.cat moveBottom]; }
     else if (b.tag == 5) [self.cat resetPos];
     else [self.cat setCatEnabled:[self.cat catHidden]];
     [self dismiss];
