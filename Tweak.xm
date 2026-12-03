@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-#define KC_VER "0.19"
+#define KC_VER "0.20diag"
 #define KC_PREF "com.minis.keycat"
 
 static NSString *gHostName = @"none";
@@ -1023,6 +1023,18 @@ static NSArray *KCWindows(void);
     }
 
     if (_plaza) {
+        // === 诊断层：红框 + 文字（确认 App 侧这层是否可见）===
+        CGContextSetRGBStrokeColor(c, 1, 0, 0, 1);
+        CGContextSetLineWidth(c, 3.0);
+        CGContextStrokeRect(c, CGRectInset(self.bounds, 2, 2));
+        CGContextSetRGBFillColor(c, 1, 0, 0, 0.9);
+        CGContextFillRect(c, CGRectMake(0, self.bounds.size.height - 6, self.bounds.size.width, 6));
+        NSString *dt = [NSString stringWithFormat:@"KC %s  plaza  h=%.0f  kbY=%.0f  sc=%.2f",
+                        KC_VER, self.bounds.size.height, _kbRect.origin.y, _sc];
+        [dt drawAtPoint:CGPointMake(8, 8)
+         withAttributes:@{ NSFontAttributeName: [UIFont boldSystemFontOfSize:11],
+                           NSForegroundColorAttributeName: [UIColor redColor] }];
+
         CGRect cr = [self catRect];
         // 广场
         CGFloat gy = CGRectGetMaxY(cr) + 2.0;
@@ -1308,7 +1320,7 @@ static void KCApplyKeyboardFrame(CGRect kbScreen) {
 
     // 永远画在"屏幕最底部"那条：有空白就能看见，没有空白会被键盘自然盖住（无害）
     CGFloat screenH = UIScreen.mainScreen.bounds.size.height;
-    BOOL plaza = (KCModeGet() != 1);
+    BOOL plaza = YES;
     gView.plaza = plaza;
     if (plaza) {
         CGFloat bandH = MIN(180.0, MAX(120.0, screenH - CGRectGetMaxY(kbScreen) + 100.0));
